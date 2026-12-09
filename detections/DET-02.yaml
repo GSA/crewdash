@@ -1,0 +1,32 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-02
+title: Agent cap breach
+description: >-
+  Open sub-agents (SubagentStart without SubagentStop) above the run's
+  agents.cap, or above 10 alive when the run declares no cap.
+status: active
+python: crewdash.detect.tier1:det02_agent_cap
+tier: 1
+severity: medium
+inputs:
+  - hook_events.hook_event_name
+  - hook_events.session_id
+  - hook_events.agent_id
+  - hook_events.ts_parsed
+  - sessions.session_id
+  - sessions.run_key
+  - sessions.agents_open
+  - runs_index.run_key
+  - runs_index.agents_cap
+schedule:
+  kind: batch
+params:
+  default_alive_cap: 10
+fixture:
+  positive: det02_positive
+  negative: det02_negative
+budget:
+  route: push_capped
+refs:
+  - "Run Contract → Agents"

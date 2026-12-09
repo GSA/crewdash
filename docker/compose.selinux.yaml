@@ -1,0 +1,35 @@
+# SELinux override. The setup script adds this file with -f after
+# compose.yaml only when preflight finds SELinux enforcing on a Linux host.
+#
+# Every service below bind-mounts host paths (data-home folders, crewdash.yaml,
+# rendered configs, Compose secrets, and, through compose.workspaces.yaml, the
+# workspace roots and transcripts). label=disable turns off SELinux label
+# confinement for that one container, so the host files keep their labels.
+# The :z and :Z relabel options are never used: they rewrite the labels of the
+# user's own files.
+#
+# no-new-privileges is repeated so the result holds whether Compose appends or
+# replaces security_opt when merging; check with
+# docker compose -f compose.yaml -f compose.selinux.yaml config.
+
+services:
+  collector:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  intake:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  clickhouse:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  migrate:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  ingest:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  sealer:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  detect:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  api:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  ui:
+    security_opt: ["no-new-privileges:true", "label=disable"]
+  admin:
+    security_opt: ["no-new-privileges:true", "label=disable"]

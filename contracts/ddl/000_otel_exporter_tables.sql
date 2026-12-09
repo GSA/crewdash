@@ -1,0 +1,19 @@
+-- OTel exporter tables: documentation only. This file holds no statement, so
+-- migrate skips it.
+--
+-- The collector's clickhouseexporter creates and owns these tables with its
+-- create_schema option; this DDL never creates or alters them:
+--   otel_logs, otel_traces, otel_metrics_sum, otel_metrics_gauge,
+--   otel_metrics_histogram, otel_metrics_exponential_histogram,
+--   otel_metrics_summary (exact set as the pinned exporter creates it; unverified)
+--
+-- retention: 30 days (Hot tier; crewdash.yaml retention.hot_days, 90 if disk
+-- allows). The exporter applies one ttl to every table it creates, so the setup
+-- script renders retention.hot_days into the exporter's ttl setting in
+-- config/otelcol.yaml. New exporter columns after an upgrade need a manual ALTER.
+--
+-- The exporter is at-least-once with no deduplication: queries deduplicate on
+-- (TraceId, SpanId) for spans and on (session.id, event.sequence) for log
+-- records before aggregating. Their stored fields are listed in
+-- contracts/fields.csv with status unverified where the column name is not yet
+-- confirmed.

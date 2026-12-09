@@ -1,0 +1,29 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-03
+title: Ledger contract violation
+description: >-
+  A ledger event outside the closed set, an invalid enum value,
+  gate_requested after its gate_resolved, or a missing required field.
+status: active
+python: crewdash.detect.tier1:det03_ledger_contract
+tier: 1
+severity: low
+inputs:
+  - ledger_events.run_key
+  - ledger_events.line_no
+  - ledger_events.event
+  - ledger_events.valid
+  - ledger_events.invalid_reasons
+  - ledger_events.detail_present
+schedule:
+  kind: batch
+params:
+  ignore_reasons: ["oversized"]
+fixture:
+  positive: det03_positive
+  negative: det03_negative
+budget:
+  route: digest
+refs:
+  - "logging_reporting.md"

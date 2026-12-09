@@ -1,0 +1,9 @@
+{
+  "name": "crewdash-hooks",
+  "version": "0.1.0",
+  "description": "crew-dash hook events: posts each hook's JSON to the local crew-dash intake service on 127.0.0.1:8503. No plugin code runs on the host.",
+  "author": {
+    "name": "GSA",
+    "url": "https://github.com/GSA"
+  }
+}

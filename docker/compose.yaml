@@ -1,0 +1,452 @@
+# crew-dash Compose project: the whole server side, the same pinned Linux
+# containers on macOS, Linux, and Windows (Docker with Compose v2 only).
+#
+# Where it runs. The admin render step copies this file, its overrides, and the
+# configs out of the app image into the data home, and every docker compose
+# call uses that directory as the project directory:
+#   $CREWDASH_HOME/compose/
+#     compose.yaml              this file
+#     compose.selinux.yaml      added with -f only when preflight finds SELinux
+#                               enforcing (Linux)
+#     compose.workspaces.yaml   rendered: read-only workspace-root and
+#                               transcripts mounts (see the ingest service)
+#     .env                      rendered: the variables listed below
+#     secrets/crewdash_writer, secrets/crewdash_reader, secrets/crewdash_ack
+#                               generated ClickHouse passwords (0600; the
+#                               password alone, letters and digits, no newline)
+#     config/otelcol.yaml
+#     config/clickhouse/config.d/crewdash.yaml
+#     config/clickhouse/users.d/crewdash.yaml
+# Relative paths resolve against that directory, so ".." is the data home. The
+# data-home folders bound below (spool/hooks, spool/otlp, watermarks, audit,
+# keys) and crewdash.yaml must exist before "up": the binds use the long syntax
+# with create_host_path: false, so a missing host path is an error, never a
+# new root-owned directory.
+#
+# Variables, from the rendered .env:
+#   CREWDASH_UID, CREWDASH_GID   the installing user's IDs on macOS and Linux;
+#                                a fixed non-root ID on Windows
+#   CREWDASH_IMAGE               the app image (built locally, or pulled with
+#                                --image and then pinned by digest)
+#   CREWDASH_PORT_UI, CREWDASH_PORT_API, CREWDASH_PORT_OTLP_GRPC,
+#   CREWDASH_PORT_OTLP_HTTP      published on 127.0.0.1, same port inside
+#   CREWDASH_OTEL_TTL            retention.hot_days as a duration (720h = 30 d)
+#   CREWDASH_BIND_HOST           in-container listen address of the services
+#                                that publish a port (see x-bind-host); its
+#                                value ships in compose.defaults.env, which
+#                                the admin render merges into .env. Compose
+#                                stops with an error when it is unset.
+# The intake port is fixed at 8503: the hook plugin's URL takes no variables.
+#
+# Hardening: every service is non-root, has a read-only root file
+# system, drops all capabilities, sets no-new-privileges, gets a tmpfs /tmp
+# and a PID limit. Every service is on the internal backend network; only the
+# collector, intake, api, and ui also join edge, which publishes their ports on
+# 127.0.0.1. ClickHouse runs as the installing user too (user: plus
+# /var/lib/clickhouse and /var/log/clickhouse-server as mounts, here the named
+# volumes crewdash_clickhouse and crewdash_clickhouse_logs), so its entrypoint
+# never changes ownership and needs no capability, so cap_drop ALL holds.
+# unverified: that each new named volume takes the image directory's modes
+# (copy-up) in a way that lets the set user write.
+#
+# The one-shot migrate service runs before every service that uses the store.
+# The one-shot admin service sits under the "admin" profile, so "up" never
+# starts it: docker compose run --rm admin <task>.
+
+name: crewdash
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# In-container listen address of the services that publish a port. A published
+# port reaches a container through its network interface, never through its
+# loopback, so these services listen on every container interface while the
+# host side stays on 127.0.0.1. The value is configuration, never a literal in
+# this file or in Python: it comes from the rendered .env (default in
+# compose.defaults.env) and reaches the code as CREWDASH_BIND_HOST
+# (src/crewdash/config.py) and the collector as ${env:CREWDASH_BIND_HOST}.
+x-bind-host: &bind-host "${CREWDASH_BIND_HOST:?set by the setup script}"
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 30s
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  pids_limit: 256
+  logging: *logging
+
+x-app-env: &app-env
+  CREWDASH_HOME: /data
+  CREWDASH_CONFIG: /data/crewdash.yaml
+  CREWDASH_CH_HOST: clickhouse
+  CREWDASH_CH_HTTP_PORT: "8123"
+  CREWDASH_CH_DATABASE: crewdash
+  CREWDASH_PORT_UI: ${CREWDASH_PORT_UI:-8501}
+  CREWDASH_PORT_API: ${CREWDASH_PORT_API:-8502}
+  CREWDASH_PORT_OTLP_GRPC: ${CREWDASH_PORT_OTLP_GRPC:-4317}
+  CREWDASH_PORT_OTLP_HTTP: ${CREWDASH_PORT_OTLP_HTTP:-4318}
+  CREWDASH_PORT_INTAKE: "8503"
+
+x-config-mount: &config-mount
+  type: bind
+  source: ../crewdash.yaml
+  target: /data/crewdash.yaml
+  read_only: true
+  bind:
+    create_host_path: false
+
+# Services built from the app image (crewdash-svc <service>).
+x-app: &app
+  <<: *hardening
+  image: ${CREWDASH_IMAGE:-crewdash:local}
+  pull_policy: missing
+  restart: unless-stopped
+  init: true
+  user: "${CREWDASH_UID}:${CREWDASH_GID}"
+  environment: *app-env
+  networks: [backend]
+
+services:
+  collector:
+    <<: *hardening
+    image: otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6
+    pull_policy: missing
+    restart: unless-stopped
+    user: "${CREWDASH_UID}:${CREWDASH_GID}"
+    # Replaces only the image's default command; the entrypoint stays the
+    # collector binary (unverified until docker image inspect at the pull).
+    command: ["--config=/etc/crewdash/otelcol.yaml"]
+    # memory_limiter in config/otelcol.yaml stays below this limit.
+    mem_limit: 512m
+    environment:
+      CREWDASH_BIND_HOST: *bind-host
+      CREWDASH_PORT_OTLP_GRPC: ${CREWDASH_PORT_OTLP_GRPC:-4317}
+      CREWDASH_PORT_OTLP_HTTP: ${CREWDASH_PORT_OTLP_HTTP:-4318}
+      CREWDASH_OTEL_TTL: ${CREWDASH_OTEL_TTL:-720h}
+    ports:
+      - "127.0.0.1:${CREWDASH_PORT_OTLP_GRPC:-4317}:${CREWDASH_PORT_OTLP_GRPC:-4317}"
+      - "127.0.0.1:${CREWDASH_PORT_OTLP_HTTP:-4318}:${CREWDASH_PORT_OTLP_HTTP:-4318}"
+    volumes:
+      - type: bind
+        source: ./config/otelcol.yaml
+        target: /etc/crewdash/otelcol.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../spool/otlp
+        target: /data/spool/otlp
+        bind:
+          create_host_path: false
+      - type: volume
+        source: crewdash_otelcol
+        target: /var/lib/otelcol/file_storage
+    secrets: [crewdash_writer]
+    networks: [edge, backend]
+    # No healthcheck here: the image is FROM scratch with no shell. Its
+    # health_check extension (port 13133) is probed by the ingest service.
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  intake:
+    <<: *app
+    command: ["intake"]
+    environment:
+      <<: *app-env
+      CREWDASH_BIND_HOST: *bind-host
+    ports:
+      # Host port 8503 for the live stack (the hook URL takes no variables); a drill
+      # project may publish another (CREWDASH_PORT_INTAKE); the container port stays.
+      - "127.0.0.1:${CREWDASH_PORT_INTAKE:-8503}:8503"
+    volumes:
+      - *config-mount
+      - type: bind
+        source: ../spool/hooks
+        target: /data/spool/hooks
+        bind:
+          create_host_path: false
+    networks: [edge, backend]
+    # The intake never touches the store, so it starts without migrate.
+    healthcheck:
+      <<: *healthcheck
+      test:
+        ["CMD", "python", "/opt/crewdash/docker/healthprobe.py", "tcp://127.0.0.1:8503"]
+
+  clickhouse:
+    <<: *hardening
+    image: clickhouse/clickhouse-server:26.8.24.9@sha256:35b2bc23277259a249af5fbb199ca9ce5042eb249ecbbcbb15b19256a1f41660
+    pull_policy: missing
+    restart: unless-stopped
+    user: "${CREWDASH_UID}:${CREWDASH_GID}"
+    # The server's thread pools count against the PID limit.
+    pids_limit: 4096
+    # users.d is a tmpfs: the image entrypoint writes its own default-user file
+    # there (unverified), and the read-only root file system would refuse it.
+    # The crew-dash users file is bound inside it, read-only.
+    tmpfs:
+      - /tmp
+      - /etc/clickhouse-server/users.d:uid=${CREWDASH_UID},gid=${CREWDASH_GID},mode=0700
+    # unverified: open-file limit from the ClickHouse image docs.
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    # Exports the passwords from the Compose secrets for users.d "@from_env",
+    # then starts the image's own entrypoint. unverified: the entrypoint path
+    # /entrypoint.sh (docker image inspect at the pull). No CLICKHOUSE_USER,
+    # CLICKHOUSE_PASSWORD, or CLICKHOUSE_SKIP_USER_SETUP is set, so the image
+    # keeps the default user off the network.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        CREWDASH_CH_WRITER_PASSWORD="$$(cat /run/secrets/crewdash_writer)"
+        CREWDASH_CH_READER_PASSWORD="$$(cat /run/secrets/crewdash_reader)"
+        CREWDASH_CH_ACK_PASSWORD="$$(cat /run/secrets/crewdash_ack)"
+        export CREWDASH_CH_WRITER_PASSWORD CREWDASH_CH_READER_PASSWORD CREWDASH_CH_ACK_PASSWORD
+        exec /entrypoint.sh
+    volumes:
+      # Data and preprocessed configs.
+      - type: volume
+        source: crewdash_clickhouse
+        target: /var/lib/clickhouse
+      # Server logs (the read-only root file system refuses the image's own
+      # log directory).
+      - type: volume
+        source: crewdash_clickhouse_logs
+        target: /var/log/clickhouse-server
+      - type: bind
+        source: ./config/clickhouse/config.d/crewdash.yaml
+        target: /etc/clickhouse-server/config.d/crewdash.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./config/clickhouse/users.d/crewdash.yaml
+        target: /etc/clickhouse-server/users.d/crewdash.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [crewdash_writer, crewdash_reader, crewdash_ack]
+    # Backend only: no published port and no route out.
+    networks: [backend]
+    healthcheck:
+      <<: *healthcheck
+      # The locked-down default user, loopback only. The clickhouse-client
+      # binary is in the image (the test stack's healthcheck uses it);
+      # unverified: the default user's loopback SELECT 1 under this users.d
+      # file.
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      start_period: 60s
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    restart: "no"
+    volumes:
+      - *config-mount
+      # Copy-up: migrate is the first container to mount the new, empty
+      # crewdash_otelcol volume (the collector waits for it), so Docker copies
+      # the mode of the image's /var/lib/crewdash/otelcol (1777) onto the
+      # volume and the collector's set user can write its queue. unverified.
+      - type: volume
+        source: crewdash_otelcol
+        target: /var/lib/crewdash/otelcol
+    secrets: [crewdash_writer]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  ingest:
+    <<: *app
+    command: ["ingest"]
+    volumes:
+      - *config-mount
+      - type: bind
+        source: ../spool
+        target: /data/spool
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../watermarks
+        target: /data/watermarks
+        bind:
+          create_host_path: false
+    # ---- Workspace roots and transcripts: rendered override, never here. ----
+    # compose.workspaces.yaml (admin render) adds one read-only bind per
+    # configured workspace root and one for the transcripts directory, to this
+    # service only (Data handling: transcripts reach the ingest container
+    # alone), plus the container paths in the environment. Its shape:
+    #   services:
+    #     ingest:
+    #       environment:
+    #         CREWDASH_WORKSPACE: /workspace/0:/workspace/1
+    #         CREWDASH_TRANSCRIPTS: /transcripts
+    #       volumes:
+    #         - {type: bind, source: <workspace root 0>, target: /workspace/0,
+    #            read_only: true, bind: {create_host_path: false}}
+    #         - {type: bind, source: <transcripts dir>, target: /transcripts,
+    #            read_only: true, bind: {create_host_path: false}}
+    # The admin service gets the workspace-root binds too, for backfill.
+    secrets: [crewdash_writer]
+    # Also stands in for the collector, whose image has no shell: ingest is
+    # healthy when the collector's health_check extension answers.
+    healthcheck:
+      <<: *healthcheck
+      test:
+        ["CMD", "python", "/opt/crewdash/docker/healthprobe.py", "http://collector:13133/"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      collector:
+        condition: service_started
+
+  sealer:
+    <<: *app
+    command: ["sealer"]
+    volumes:
+      - *config-mount
+      - type: bind
+        source: ../spool
+        target: /data/spool
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../audit
+        target: /data/audit
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../keys
+        target: /data/keys
+        read_only: true
+        bind:
+          create_host_path: false
+      # Scheduled store backups and the daily archive copy (retention: weekly backup,
+      # daily archive copy, last 8).
+      - type: bind
+        source: ../backups
+        target: /data/backups
+        bind:
+          create_host_path: false
+    secrets: [crewdash_writer]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  detect:
+    <<: *app
+    command: ["detect"]
+    volumes:
+      - *config-mount
+    secrets: [crewdash_writer]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *app
+    command: ["api"]
+    environment:
+      <<: *app-env
+      CREWDASH_BIND_HOST: *bind-host
+    ports:
+      - "127.0.0.1:${CREWDASH_PORT_API:-8502}:${CREWDASH_PORT_API:-8502}"
+    volumes:
+      - *config-mount
+    secrets: [crewdash_reader, crewdash_ack]
+    networks: [edge, backend]
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - /opt/crewdash/docker/healthprobe.py
+        - http://127.0.0.1:${CREWDASH_PORT_API:-8502}/v1/health
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  ui:
+    <<: *app
+    command: ["ui"]
+    environment:
+      <<: *app-env
+      CREWDASH_BIND_HOST: *bind-host
+    ports:
+      - "127.0.0.1:${CREWDASH_PORT_UI:-8501}:${CREWDASH_PORT_UI:-8501}"
+    volumes:
+      - *config-mount
+    secrets: [crewdash_reader, crewdash_ack]
+    networks: [edge, backend]
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - /opt/crewdash/docker/healthprobe.py
+        - tcp://127.0.0.1:${CREWDASH_PORT_UI:-8501}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  admin:
+    <<: *app
+    profiles: [admin]
+    restart: "no"
+    # docker compose run --rm admin <task> -> crewdash-svc admin <task>
+    entrypoint: ["crewdash-svc", "admin"]
+    command: ["--help"]
+    # The whole data home, read-write: render, secrets, doctor, backfill,
+    # backup, restore, audit verify. The setup script runs the first tasks
+    # (checks, render, secrets) with plain docker run before any Compose call,
+    # so the secret files exist whenever Compose runs admin; the store tasks
+    # (backfill, backup, restore) read them at /run/secrets like the services
+    # (backfill buffers without a writer secret).
+    secrets: [crewdash_writer, crewdash_reader, crewdash_ack]
+    volumes:
+      - type: bind
+        source: ..
+        target: /data
+        bind:
+          create_host_path: false
+
+networks:
+  backend:
+    internal: true
+  edge: {}
+
+# Volume names follow the Compose project (CREWDASH_PROJECT in the rendered .env, default
+# crewdash), so a drill project never shares the live stack's data.
+volumes:
+  crewdash_clickhouse:
+    name: ${CREWDASH_PROJECT:-crewdash}_clickhouse
+  crewdash_clickhouse_logs:
+    name: ${CREWDASH_PROJECT:-crewdash}_clickhouse_logs
+  crewdash_otelcol:
+    name: ${CREWDASH_PROJECT:-crewdash}_otelcol
+
+secrets:
+  crewdash_writer:
+    file: ./secrets/crewdash_writer
+  crewdash_reader:
+    file: ./secrets/crewdash_reader
+  crewdash_ack:
+    file: ./secrets/crewdash_ack

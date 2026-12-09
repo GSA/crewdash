@@ -1,0 +1,34 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-23
+title: Tool-mix drift (weekly)
+description: >-
+  Jensen-Shannon divergence of a workflow's tool distribution this week
+  against its trailing 4 weeks. Five weeks of tool calls outlive the 30-day
+  hot retention of hook_events, so this rule needs a per-tool rollup or a
+  longer window before it can run in full.
+status: active
+python: crewdash.detect.tier2:det23_tool_mix_drift
+tier: 2
+severity: info
+inputs:
+  - agg_tool_daily.day_start
+  - agg_tool_daily.project
+  - agg_tool_daily.workflow
+  - agg_tool_daily.tool_name
+  - agg_tool_daily.tool_calls
+schedule:
+  kind: interval
+  every_seconds: 604800
+params:
+  baseline_weeks: 4
+  jsd_threshold: 0.1
+  min_baseline_calls: 20
+  min_week_calls: 10
+fixture:
+  positive: det23_positive
+  negative: det23_negative
+budget:
+  route: dashboard
+refs:
+  - "[28] SI-4(13)"

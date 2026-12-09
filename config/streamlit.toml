@@ -1,0 +1,51 @@
+# Streamlit settings for the ui container (Streamlit 1.65). Only confirmed keys
+# appear here. The app image copies this file to
+# /opt/crewdash/.streamlit/config.toml, the per-project location Streamlit
+# reads from its working directory (location unverified; the key set is
+# confirmed). server.port and server.address are not set here: the ui service
+# passes them from crewdash.yaml and the CREWDASH_PORT_UI and
+# CREWDASH_BIND_HOST variables Compose sets. logger.hideWelcomeMessage is not
+# a documented key and is left out. Streamlit has no CSP key.
+
+[server]
+headless = true
+fileWatcherType = "none"
+enableStaticServing = false
+# Key confirmed; its host-matching rules are unverified.
+allowedHosts = ["localhost", "127.0.0.1"]
+# XSRF and CORS protection stay on (both are the confirmed defaults).
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+# Usage statistics off.
+gatherUsageStats = false
+serverAddress = "localhost"
+
+[client]
+toolbarMode = "viewer"
+showErrorDetails = "type"
+
+# Light and dark themes from the dashboard template's tokens
+# (src/crewdash/ui/tokens.py, origin clubhouse/dashboard_template). Each key
+# exists in the installed 1.65.0. theme.base is left unset so the viewer's
+# system preference picks the light or dark section. borderColor uses the
+# template's hex grid tokens, not its rgba border token.
+[theme]
+font = "sans-serif"
+
+[theme.light]
+primaryColor = "#2a78d6"
+linkColor = "#2a78d6"
+backgroundColor = "#f9f9f7"
+secondaryBackgroundColor = "#fcfcfb"
+textColor = "#0b0b0b"
+borderColor = "#e1e0d9"
+
+[theme.dark]
+primaryColor = "#3987e5"
+linkColor = "#3987e5"
+backgroundColor = "#0d0d0d"
+secondaryBackgroundColor = "#1a1a19"
+textColor = "#ffffff"
+borderColor = "#2c2c2a"

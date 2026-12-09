@@ -1,0 +1,16 @@
+{
+  "name": "crew-dash",
+  "owner": {
+    "name": "GSA"
+  },
+  "metadata": {
+    "description": "crew-dash: a local, Docker-based observability pipeline for Claude Code workflows. This marketplace carries its hook plugin."
+  },
+  "plugins": [
+    {
+      "name": "crewdash-hooks",
+      "source": "./plugins/crewdash-hooks",
+      "description": "crew-dash hook events posted to the local intake service on 127.0.0.1:8503."
+    }
+  ]
+}

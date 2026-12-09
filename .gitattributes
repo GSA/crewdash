@@ -1,0 +1,14 @@
+# LF everywhere a Linux image or POSIX shell reads the file, so a Windows checkout builds
+# byte-identical images. Only the Windows command shim keeps CRLF.
+*.sh        text eol=lf
+*.py        text eol=lf
+*.ps1       text eol=lf
+Dockerfile* text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.toml      text eol=lf
+*.sql       text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+*.csv       text eol=lf
+*.cmd       text eol=crlf

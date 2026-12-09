@@ -1,0 +1,286 @@
+# OpenTelemetry Collector configuration for otel/opentelemetry-collector-contrib
+# 0.162.0 (the collector service in docker/compose.yaml).
+#
+# Receives OTLP from Claude Code and other frameworks on gRPC and HTTP, redacts,
+# normalizes, batches, and exports to ClickHouse and to the OTLP spool:
+#   memory_limiter -> transform/redaction -> transform -> transform/content_off
+#   -> batch -> clickhouse + file/spool
+#
+# transform/redaction is the redaction step: it hashes user.email and deletes
+# every content-bearing attribute documented for Claude Code (plus the extra
+# span keys in contracts/otel_mapping.yaml content_keys), before anything else
+# sees the record. transform and transform/content_off carry the statements of
+# contracts/otel_mapping.yaml verbatim: statements.always and
+# statements.content_off. With content deleted first, the hash and length twin
+# statements in transform find nothing to hash; that matches the intent
+# to keep only the lengths Claude Code reports.
+#
+# When crewdash.yaml content.otel is true, the admin render step removes
+# transform/redaction and transform/content_off from the three pipelines' processor
+# lists and changes nothing else; user.email is still hashed by transform.
+#
+# GenAI semantic conventions: commit 6fd0d763a092db245a54104fc1124031eb3c51d2
+# (contracts/otel_mapping.yaml lists it as unverified).
+#
+# Values from the environment (set by docker/compose.yaml from the rendered
+# .env): CREWDASH_BIND_HOST, CREWDASH_PORT_OTLP_GRPC, CREWDASH_PORT_OTLP_HTTP,
+# and CREWDASH_OTEL_TTL (crewdash.yaml retention.hot_days as a duration, for
+# example 720h). The ClickHouse password is read from the Compose secret file.
+# No bind address is written here as a literal.
+#
+# Keys marked unverified are standard collector keys that are not documented; check the whole file with the image's own config
+# validation after the pull.
+
+extensions:
+  health_check:
+    # unverified: port 13133 is the extension's usual default, not confirmed.
+    # Probed from the ingest container over the backend network, because
+    # the collector image has no shell.
+    endpoint: ${env:CREWDASH_BIND_HOST}:13133
+  file_storage:
+    # Persistent sending queue for the ClickHouse exporter, in the named volume
+    # crewdash_otelcol. unverified: key name directory.
+    directory: /var/lib/otelcol/file_storage
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:CREWDASH_BIND_HOST}:${env:CREWDASH_PORT_OTLP_GRPC}
+      http:
+        endpoint: ${env:CREWDASH_BIND_HOST}:${env:CREWDASH_PORT_OTLP_HTTP}
+
+processors:
+  # unverified: check_interval, limit_mib, spike_limit_mib. The collector
+  # container has mem_limit 512m in docker/compose.yaml.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+  # The redaction step: PII hashed, content deleted, before any other step.
+  transform/redaction:
+    error_mode: ignore
+    trace_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: span
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+          - 'delete_key(attributes, "user_prompt")'
+          - 'delete_key(attributes, "tool_input")'
+          - 'delete_key(attributes, "file_path")'
+          - 'delete_key(attributes, "new_context")'
+          - 'delete_key(attributes, "response.model_output")'
+      - context: spanevent
+        statements:
+          - 'keep_keys(attributes, []) where name == "tool.output"'
+    log_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: log
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+          - 'delete_key(attributes, "prompt")'
+          - 'delete_key(attributes, "prompt_text")'
+          - 'delete_key(attributes, "response") where attributes["event.name"] == "assistant_response"'
+          - 'delete_key(attributes, "tool_parameters")'
+          - 'delete_key(attributes, "tool_input")'
+          - 'delete_key(attributes, "body")'
+          - 'delete_key(attributes, "system_prompt")'
+          - 'keep_keys(attributes, ["event.name", "event.timestamp", "event.sequence", "session.id", "prompt.id", "user.id", "user.account_uuid", "user.account_id", "organization.id", "user.email_sha256", "gen_ai.conversation.id"]) where attributes["event.name"] == "system_prompt"'
+          - 'set(body, "") where attributes["event.name"] == "system_prompt" or attributes["event.name"] == "api_request_body" or attributes["event.name"] == "api_response_body"'
+    metric_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: datapoint
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+
+  # contracts/otel_mapping.yaml statements.always, verbatim (resource
+  # statements repeated for each signal).
+  transform:
+    error_mode: ignore
+    trace_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["crew.source"], "otel")'
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: span
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+          - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+          - 'set(attributes["gen_ai.agent.id"], attributes["agent_id"]) where attributes["agent_id"] != nil and attributes["gen_ai.agent.id"] == nil'
+          - 'set(attributes["gen_ai.tool.name"], attributes["tool_name"]) where attributes["tool_name"] != nil and attributes["gen_ai.tool.name"] == nil'
+          - 'set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + Int(attributes["cache_read_tokens"]) + Int(attributes["cache_creation_tokens"])) where attributes["input_tokens"] != nil and attributes["cache_read_tokens"] != nil and attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.input_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.output_tokens"], Int(attributes["output_tokens"])) where attributes["output_tokens"] != nil and attributes["gen_ai.usage.output_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.cache_read.input_tokens"], Int(attributes["cache_read_tokens"])) where attributes["cache_read_tokens"] != nil and attributes["gen_ai.usage.cache_read.input_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.cache_write.input_tokens"], Int(attributes["cache_creation_tokens"])) where attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.cache_write.input_tokens"] == nil'
+          - 'set(attributes["user_prompt_sha256"], SHA256(attributes["user_prompt"])) where attributes["user_prompt"] != nil'
+          - 'set(attributes["user_prompt_bytes"], Len(attributes["user_prompt"])) where attributes["user_prompt"] != nil'
+          - 'set(attributes["tool_input_sha256"], SHA256(attributes["tool_input"])) where attributes["tool_input"] != nil'
+          - 'set(attributes["tool_input_bytes"], Len(attributes["tool_input"])) where attributes["tool_input"] != nil'
+          - 'set(attributes["file_path_sha256"], SHA256(attributes["file_path"])) where attributes["file_path"] != nil'
+          - 'set(attributes["file_path_bytes"], Len(attributes["file_path"])) where attributes["file_path"] != nil'
+          - 'set(attributes["new_context_sha256"], SHA256(attributes["new_context"])) where attributes["new_context"] != nil'
+          - 'set(attributes["new_context_bytes"], Len(attributes["new_context"])) where attributes["new_context"] != nil'
+          - 'set(attributes["response.model_output_sha256"], SHA256(attributes["response.model_output"])) where attributes["response.model_output"] != nil'
+          - 'set(attributes["response.model_output_bytes"], Len(attributes["response.model_output"])) where attributes["response.model_output"] != nil'
+    log_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["crew.source"], "otel")'
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: log
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+          - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+          - 'set(attributes["gen_ai.request.model"], attributes["model"]) where attributes["model"] != nil and attributes["gen_ai.request.model"] == nil'
+          - 'set(attributes["gen_ai.tool.name"], attributes["tool_name"]) where attributes["tool_name"] != nil and attributes["gen_ai.tool.name"] == nil'
+          - 'set(attributes["gen_ai.tool.call.id"], attributes["tool_use_id"]) where attributes["tool_use_id"] != nil and attributes["gen_ai.tool.call.id"] == nil'
+          - 'set(attributes["gen_ai.agent.name"], attributes["agent_type"]) where attributes["agent_type"] != nil and attributes["gen_ai.agent.name"] == nil'
+          - 'set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + Int(attributes["cache_read_tokens"]) + Int(attributes["cache_creation_tokens"])) where attributes["input_tokens"] != nil and attributes["cache_read_tokens"] != nil and attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.input_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.output_tokens"], Int(attributes["output_tokens"])) where attributes["output_tokens"] != nil and attributes["gen_ai.usage.output_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.cache_read.input_tokens"], Int(attributes["cache_read_tokens"])) where attributes["cache_read_tokens"] != nil and attributes["gen_ai.usage.cache_read.input_tokens"] == nil'
+          - 'set(attributes["gen_ai.usage.cache_write.input_tokens"], Int(attributes["cache_creation_tokens"])) where attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.cache_write.input_tokens"] == nil'
+          - 'set(attributes["prompt_sha256"], SHA256(attributes["prompt"])) where attributes["prompt"] != nil'
+          - 'set(attributes["prompt_bytes"], Len(attributes["prompt"])) where attributes["prompt"] != nil'
+          - 'set(attributes["prompt_text_sha256"], SHA256(attributes["prompt_text"])) where attributes["prompt_text"] != nil'
+          - 'set(attributes["prompt_text_bytes"], Len(attributes["prompt_text"])) where attributes["prompt_text"] != nil'
+          - 'set(attributes["response_sha256"], SHA256(attributes["response"])) where attributes["event.name"] == "assistant_response" and attributes["response"] != nil'
+          - 'set(attributes["response_bytes"], Len(attributes["response"])) where attributes["event.name"] == "assistant_response" and attributes["response"] != nil'
+          - 'set(attributes["tool_parameters_sha256"], SHA256(attributes["tool_parameters"])) where attributes["tool_parameters"] != nil'
+          - 'set(attributes["tool_parameters_bytes"], Len(attributes["tool_parameters"])) where attributes["tool_parameters"] != nil'
+          - 'set(attributes["tool_input_sha256"], SHA256(attributes["tool_input"])) where attributes["tool_input"] != nil'
+          - 'set(attributes["tool_input_bytes"], Len(attributes["tool_input"])) where attributes["tool_input"] != nil'
+          - 'set(attributes["body_sha256"], SHA256(attributes["body"])) where attributes["body"] != nil'
+          - 'set(attributes["body_bytes"], Len(attributes["body"])) where attributes["body"] != nil'
+          - 'set(attributes["system_prompt_sha256"], SHA256(attributes["system_prompt"])) where attributes["event.name"] == "system_prompt" and attributes["system_prompt"] != nil'
+          - 'set(attributes["system_prompt_bytes"], Len(attributes["system_prompt"])) where attributes["event.name"] == "system_prompt" and attributes["system_prompt"] != nil'
+    metric_statements:
+      - context: resource
+        statements:
+          - 'set(attributes["crew.source"], "otel")'
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+      - context: datapoint
+        statements:
+          - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+          - 'delete_key(attributes, "user.email")'
+          - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+          - 'set(attributes["gen_ai.request.model"], attributes["model"]) where attributes["model"] != nil and attributes["gen_ai.request.model"] == nil'
+          - 'set(attributes["gen_ai.agent.name"], attributes["agent.name"]) where attributes["agent.name"] != nil and attributes["gen_ai.agent.name"] == nil'
+
+  # contracts/otel_mapping.yaml statements.content_off, verbatim. Removed from
+  # the pipelines with transform/redaction when content.otel is true.
+  transform/content_off:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - 'delete_key(attributes, "user_prompt")'
+          - 'delete_key(attributes, "tool_input")'
+          - 'delete_key(attributes, "file_path")'
+          - 'delete_key(attributes, "new_context")'
+          - 'delete_key(attributes, "response.model_output")'
+      - context: spanevent
+        statements:
+          - 'keep_keys(attributes, []) where name == "tool.output"'
+    log_statements:
+      - context: log
+        statements:
+          - 'delete_key(attributes, "prompt")'
+          - 'delete_key(attributes, "prompt_text")'
+          - 'delete_key(attributes, "response") where attributes["event.name"] == "assistant_response"'
+          - 'delete_key(attributes, "tool_parameters")'
+          - 'delete_key(attributes, "tool_input")'
+          - 'delete_key(attributes, "body")'
+          - 'delete_key(attributes, "system_prompt")'
+          - 'keep_keys(attributes, ["event.name", "event.timestamp", "event.sequence", "session.id", "prompt.id", "user.id", "user.account_uuid", "user.account_id", "organization.id", "user.email_sha256", "gen_ai.conversation.id"]) where attributes["event.name"] == "system_prompt"'
+          - 'set(body, "") where attributes["event.name"] == "system_prompt" or attributes["event.name"] == "api_request_body" or attributes["event.name"] == "api_response_body"'
+
+  # Collector -> store hop of the near-real-time table: batch timeout 1 s.
+  batch:
+    timeout: 1s # unverified: key name timeout
+
+exporters:
+  clickhouse:
+    # Native protocol on the backend network; tcp is a confirmed endpoint
+    # scheme and 9000 the confirmed native port.
+    endpoint: tcp://clickhouse:9000
+    # The DDL creates no otel_* table: the exporter creates them in the
+    # crewdash database (migrate creates the database first).
+    database: crewdash
+    create_schema: true
+    # Verified: the collector's own validate (which rejects unknown
+    # keys) accepts the username and password keys and resolves the
+    # ${file:...} provider against a mounted secret file. The secret file must
+    # hold the password alone, with at least one letter (an all-digit value
+    # would parse as a YAML number), since the file provider parses its content
+    # as YAML. Verified: the crewdash_writer grants cover what
+    # create_schema needs (create tables and alter TTLs in crewdash).
+    username: crewdash_writer
+    password: ${file:/run/secrets/crewdash_writer}
+    # The exporter's single ttl applies to every table it creates.
+    ttl: ${env:CREWDASH_OTEL_TTL}
+    timeout: 5s
+    compress: lz4
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 5000
+      # At-least-once, persisted in the crewdash_otelcol volume.
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+      # unverified: sub-keys initial_interval, max_interval, max_elapsed_time
+      # (0 retries without a time limit while the queue holds the data).
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 0s
+
+  # The OTLP spool the sealer archives: redacted OTLP JSON lines in the data
+  # home. unverified: rotation keys; a zero max_backups and max_days keep every
+  # rotated file until the sealer and retention handle it.
+  file/spool:
+    path: /data/spool/otlp/otlp.jsonl
+    rotation:
+      max_megabytes: 64
+      max_days: 0
+      max_backups: 0
+
+service:
+  extensions: [health_check, file_storage]
+  telemetry:
+    metrics:
+      # No internal metrics listener. unverified: level none.
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors:
+        [memory_limiter, transform/redaction, transform, transform/content_off, batch]
+      exporters: [clickhouse, file/spool]
+    metrics:
+      receivers: [otlp]
+      processors:
+        [memory_limiter, transform/redaction, transform, transform/content_off, batch]
+      exporters: [clickhouse, file/spool]
+    logs:
+      receivers: [otlp]
+      processors:
+        [memory_limiter, transform/redaction, transform, transform/content_off, batch]
+      exporters: [clickhouse, file/spool]

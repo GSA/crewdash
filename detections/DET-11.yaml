@@ -1,0 +1,48 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-11
+title: Cost or token spike
+description: >-
+  Per-run token and cost totals against the same workflow's baseline (last 20
+  runs or 7 days): modified z-score above 3.5, plus EWMA and CUSUM for slow
+  drift; fixed defaults until 8 runs of history exist. Per session, telemetry
+  cost above session_cost_per_day_usd a day over the time the session has
+  been open.
+status: active
+python: crewdash.detect.tier2:det11_cost_spike
+tier: 2
+severity: medium
+inputs:
+  - agg_hourly.hour_start
+  - agg_hourly.workflow
+  - agg_hourly.run_id
+  - agg_hourly.session_id
+  - agg_hourly.input_tokens
+  - agg_hourly.output_tokens
+  - agg_hourly.cost_usd
+  - runs_index.workflow
+  - runs_index.cost_usd
+schedule:
+  kind: interval
+  every_seconds: 300
+params:
+  modified_z_threshold: 3.5
+  baseline_runs: 20
+  baseline_days: 7
+  cold_start_runs: 8
+  ewma_lambda: 0.3
+  ewma_width: 3.0
+  cusum_k: 0.5
+  cusum_h: 5.0
+  sigma_floor_fraction: 0.05
+  cold_start_max_tokens: 2000000000
+  cold_start_max_cost_usd: 20.0
+  session_cost_per_day_usd: 100.0
+fixture:
+  positive: det11_positive
+  negative: det11_negative
+budget:
+  route: push_capped
+refs:
+  - "[29] T4"
+  - "[28] SI-4(13)"

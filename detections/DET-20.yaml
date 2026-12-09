@@ -1,0 +1,33 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-20
+title: Sensitive read then egress
+description: >-
+  A read of a sensitive path (secret patterns, .env, credential stores, or a
+  configured glob; the intake's sensitive_path_flag) followed by an outbound
+  tool in the same session.
+status: active
+python: crewdash.detect.tier1:det20_sensitive_egress
+tier: 1
+severity: high
+inputs:
+  - hook_events.session_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.ts_parsed
+  - hook_events.sensitive_path_flag
+  - hook_events.sensitive_rule_ids
+  - hook_events.target_path_sha256
+schedule:
+  kind: batch
+params:
+  egress_tools: ["WebFetch", "WebSearch"]
+  configured_globs: []
+fixture:
+  positive: det20_positive
+  negative: det20_negative
+budget:
+  route: push
+refs:
+  - "[25] ASI02"
+  - "[28] SI-4(18)"

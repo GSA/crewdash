@@ -1,0 +1,38 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-16
+title: Rare tool transition
+description: >-
+  A first-seen tool transition (info) until the workflow has 30 sessions; then
+  a Markov transition probability with add-one smoothing below p_min (low).
+status: active
+python: crewdash.detect.tier3:det16_rare_transition
+tier: 3
+severity: info
+escalation:
+  to: low
+  when: >-
+    the workflow has 30 sessions and the add-one-smoothed transition
+    probability is below p_min
+inputs:
+  - hook_events.session_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.ts_parsed
+  - sessions.session_id
+  - sessions.workflow
+schedule:
+  kind: on_close
+  "on": [session]
+params:
+  min_sessions: 30
+  smoothing: 1
+  p_min: 0.01
+  min_baseline_sessions: 5
+fixture:
+  positive: det16_positive
+  negative: det16_negative
+budget:
+  route: dashboard
+refs:
+  - "[25] ASI02"

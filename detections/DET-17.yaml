@@ -1,0 +1,31 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-17
+title: Conformance deviation
+description: >-
+  Observed step and sub-step edges against the declared order: skipped,
+  repeated, or undeclared nodes. Runs regardless of the run's final status.
+status: active
+python: crewdash.detect.tier3:det17_conformance
+tier: 3
+severity: low
+inputs:
+  - ledger_events.run_key
+  - ledger_events.line_no
+  - ledger_events.event
+  - ledger_events.step
+  - ledger_events.node
+  - run_records.run_key
+  - run_records.steps_declared
+  - run_records.document
+schedule:
+  kind: on_close
+  "on": [step]
+params: {}
+fixture:
+  positive: det17_positive
+  negative: det17_negative
+budget:
+  route: digest
+refs:
+  - "[1] §6.2"

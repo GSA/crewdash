@@ -1,0 +1,48 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+#
+# Ceilings: the run's own declared budget (run_records budget.limit against
+# budget.actual_calls) is always checked. There is no built-in token or cost
+# ceiling: ceiling_tokens and ceiling_cost_usd ship as 0, and 0 (or unset or
+# null) means "not configured", so that total is not measured. Set a positive
+# value to configure one. Input tokens include cache reads under the GenAI
+# mapping, so a fixed default token ceiling would fire on ordinary long
+# sessions, a Tier 1 false alarm on clean history. warn_fraction sets the
+# medium (approaching) level; 100% of a ceiling is high.
+id: DET-21
+title: Hard cost or token ceiling
+description: >-
+  Per-run or per-session token and cost totals against the run's budget (from
+  its run record) or an operator-configured ceiling (none by default): medium
+  when approaching it, high at 100%.
+status: active
+python: crewdash.detect.tier1:det21_hard_ceiling
+tier: 1
+severity: medium
+escalation:
+  to: high
+  when: a total reaches 100% of the run's budget or the configured ceiling
+inputs:
+  - runs_index.run_key
+  - runs_index.input_tokens
+  - runs_index.output_tokens
+  - runs_index.cost_usd
+  - sessions.session_id
+  - sessions.input_tokens
+  - sessions.output_tokens
+  - sessions.cost_usd
+  - run_records.run_key
+  - run_records.document
+schedule:
+  kind: batch
+params:
+  warn_fraction: 0.8
+  ceiling_cost_usd: 0
+  ceiling_tokens: 0
+fixture:
+  positive: det21_positive
+  negative: det21_negative
+budget:
+  route: push_capped
+refs:
+  - "[29] T4"

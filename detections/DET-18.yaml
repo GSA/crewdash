@@ -1,0 +1,33 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-18
+title: Permission-denial burst
+description: >-
+  tool_decision rejects or PermissionDenied events clustered in a session.
+status: active
+python: crewdash.detect.tier3:det18_denial_burst
+tier: 3
+severity: medium
+inputs:
+  - hook_events.session_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.ts_parsed
+  - otel_logs.Timestamp
+  - otel_logs.LogAttributes['event.name']
+  - otel_logs.LogAttributes['decision']
+  - otel_logs.LogAttributes['session.id']
+schedule:
+  kind: on_close
+  "on": [subagent, session]
+params:
+  burst_count: 3
+  burst_window_seconds: 120
+  reject_decisions: ["reject"]
+fixture:
+  positive: det18_positive
+  negative: det18_negative
+budget:
+  route: push_capped
+refs:
+  - "[25] ASI03"

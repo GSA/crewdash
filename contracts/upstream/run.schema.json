@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/clubhouse/dashboard_template/data/run.schema.json",
+  "title": "Clubhouse workflow run record",
+  "description": "The run record a workflow agent writes and the dashboard reads. Normative prose lives in policy/logging_reporting.md; this file is its machine-checkable form. Only schema_version, run and steps are required, so a 3-step workflow and a 34-step one both validate.",
+
+  "type": "object",
+  "required": ["schema_version", "run", "steps"],
+  "additionalProperties": false,
+
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Relative path to this schema file. Editors pick it up and validate the agent's output as it is written, for free."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of this schema, stated first so a parser can sniff it before reading anything else. The dashboard warns on a major-version mismatch."
+    },
+    "created": { "$ref": "#/$defs/stamp" },
+    "updated": { "$ref": "#/$defs/stamp" },
+
+    "run": {
+      "type": "object",
+      "required": ["run_id", "workflow", "status", "started"],
+      "additionalProperties": false,
+      "properties": {
+        "run_id": { "type": "string", "description": "Matches the run directory name, e.g. 2026-09-19-1." },
+        "run_number": { "type": ["integer", "null"], "minimum": 1 },
+        "workflow": {
+          "type": "object",
+          "required": ["file", "title"],
+          "additionalProperties": false,
+          "properties": {
+            "file": { "type": "string", "description": "Bare filename, as citations in this repo are: knowledgeHarvesting_energyAgenticAi.md" },
+            "title": { "type": "string" },
+            "category": { "type": ["string", "null"] },
+            "steps_declared": { "type": ["integer", "null"], "minimum": 0, "description": "Step count from the workflow's own index, so the dashboard can show progress against the plan rather than against what has been logged." }
+          }
+        },
+        "status": { "enum": ["running", "complete", "blocked", "failed", "abandoned"] },
+        "started": { "$ref": "#/$defs/stamp" },
+        "ended": { "$ref": "#/$defs/stampOrNull" },
+        "operator": { "type": ["string", "null"] },
+        "notes": { "type": ["string", "null"] },
+        "added_or_changed": { "type": ["string", "null"], "description": "Run Log field: what this run added or changed." },
+        "deliberately_untouched": { "type": ["string", "null"], "description": "Run Log field: what this run deliberately left alone." }
+      }
+    },
+
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^step-\\d{2,}$" },
+          "number": { "type": ["integer", "null"], "minimum": 0 },
+          "name": { "type": "string" },
+          "status": { "$ref": "#/$defs/stepStatus" },
+          "started": { "$ref": "#/$defs/stampOrNull" },
+          "ended": { "$ref": "#/$defs/stampOrNull" },
+          "summary": { "type": ["string", "null"] },
+          "blocked_reason": { "type": ["string", "null"], "description": "Required when status is blocked or failed." },
+          "reads": { "type": "array", "items": { "type": "string" } },
+          "produces": { "type": "array", "items": { "type": "string" } },
+          "retries": { "type": ["integer", "null"], "minimum": 0 },
+          "agents": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "launched": { "type": ["integer", "null"], "minimum": 0 },
+              "cap": { "type": ["integer", "null"], "minimum": 0, "description": "The cap the step's own instruction block states." },
+              "model": { "type": ["string", "null"], "description": "Model the step permits for sub-agents; null where the step omits the constraint." }
+            }
+          },
+          "batches": {
+            "type": "array",
+            "description": "Gates in this repo fire per batch, not per step, so one step may carry several.",
+            "items": {
+              "type": "object",
+              "required": ["index"],
+              "additionalProperties": false,
+              "properties": {
+                "index": { "type": "integer", "minimum": 1 },
+                "size": { "type": ["integer", "null"], "minimum": 0, "description": "Items in the batch; null for a step-level gate that is not batch-scoped." },
+                "started": { "$ref": "#/$defs/stampOrNull" },
+                "ended": { "$ref": "#/$defs/stampOrNull" },
+                "gate": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "requested": { "$ref": "#/$defs/stampOrNull" },
+                    "resolved": { "$ref": "#/$defs/stampOrNull" },
+                    "decision": { "enum": ["approved", "rejected", "not_required", "pending"] },
+                    "note": { "type": ["string", "null"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "kind": { "type": ["string", "null"], "description": "Free text: report, inventory, plan, cache, knowledge-items, graph, handoff." },
+          "step": { "type": ["string", "null"] },
+          "words": { "type": ["integer", "null"], "minimum": 0, "description": "Recorded at write time so the next step need not re-count before reading." },
+          "bytes": { "type": ["integer", "null"], "minimum": 0 },
+          "created": { "$ref": "#/$defs/stampOrNull" },
+          "updated": { "$ref": "#/$defs/stampOrNull" },
+          "as_of": { "type": ["string", "null"], "description": "Date through which the artifact's claims are meant to hold. May be date-only or 'unknown'." }
+        }
+      }
+    },
+
+    "metrics": {
+      "type": "array",
+      "description": "Headline scalars. Each is a count of rows that live in an inventory named by logs[].",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string" },
+          "label": { "type": "string" },
+          "value": { "type": ["number", "null"] },
+          "unit": { "type": ["string", "null"] },
+          "format": { "enum": ["number", "duration_seconds", "percent", "bytes"], "default": "number" },
+          "status": { "$ref": "#/$defs/statusOrNull" },
+          "step": { "type": ["string", "null"] },
+          "delta": { "type": ["number", "null"], "description": "Change against the previous run, where one exists." }
+        }
+      }
+    },
+
+    "breakdowns": {
+      "type": "array",
+      "description": "Counts by category. scale selects the colour job, so no chart has to guess.",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "scale", "items"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string" },
+          "label": { "type": "string" },
+          "scale": {
+            "enum": ["nominal", "ordinal", "status"],
+            "description": "nominal: unordered, one hue. ordinal: ordered, one-hue ramp. status: reserved status palette with glyph and label."
+          },
+          "unit": { "type": ["string", "null"] },
+          "note": { "type": ["string", "null"] },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["label", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "label": { "type": "string" },
+                "value": { "type": "number", "description": "An empty category is written as 0, never omitted." },
+                "status": { "$ref": "#/$defs/statusOrNull" }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "points"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string" },
+          "label": { "type": "string" },
+          "unit": { "type": ["string", "null"] },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["x", "y"],
+              "additionalProperties": false,
+              "properties": {
+                "x": { "type": ["string", "number"], "description": "ISO stamp or number." },
+                "y": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "logs": {
+      "type": "array",
+      "description": "Pointers to the inventories that hold the rows these totals count. The run record never restates their contents.",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "kind": { "type": ["string", "null"], "description": "inventory | manifest | query-log | discard-log | changelog | register" },
+          "rows": { "type": ["integer", "null"], "minimum": 0 },
+          "description": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "checks": {
+      "type": "array",
+      "description": "Policy compliance results, e.g. the temporal check required before a step reads its inputs.",
+      "items": {
+        "type": "object",
+        "required": ["policy", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "policy": { "type": "string", "description": "Policy filename, e.g. temporal_check.md" },
+          "step": { "type": ["string", "null"] },
+          "result": { "enum": ["pass", "pass with notes", "blocked"] },
+          "checked": { "$ref": "#/$defs/stampOrNull" },
+          "findings": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+
+    "budget": {
+      "type": "object",
+      "description": "Quota telemetry where the workflow tracks it.",
+      "additionalProperties": false,
+      "properties": {
+        "limit": { "type": ["integer", "null"], "minimum": 0 },
+        "estimated_calls": { "type": ["integer", "null"], "minimum": 0 },
+        "actual_calls": { "type": ["integer", "null"], "minimum": 0 },
+        "engines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["engine"],
+            "additionalProperties": false,
+            "properties": {
+              "engine": { "type": "string", "description": "WebSearch | Tavily | arXiv API | WebFetch" },
+              "counts_against_budget": { "type": ["boolean", "null"] },
+              "calls": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        },
+        "unrun_planned_queries": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Queries that were planned but did not run, named explicitly rather than dropped."
+        }
+      }
+    },
+
+    "events": {
+      "type": "array",
+      "description": "The step log, or its tail. Same shape as one line of events.jsonl.",
+      "items": {
+        "type": "object",
+        "required": ["ts", "level", "step", "event", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "ts": { "$ref": "#/$defs/stamp" },
+          "level": { "enum": ["debug", "info", "warn", "error"] },
+          "step": { "type": "string", "description": "Step id, or 'run' for run-level entries." },
+          "event": {
+            "enum": ["run_start", "run_end", "step_start", "step_end", "batch_start", "batch_complete",
+                     "gate_requested", "gate_resolved", "artifact_written", "item_complete",
+                     "check_result", "retry", "error", "budget", "handoff", "note"]
+          },
+          "message": { "type": "string" },
+          "detail": { "type": ["object", "null"] }
+        }
+      }
+    },
+
+    "history": {
+      "type": "array",
+      "description": "Summaries of previous runs, for a trend across runs. Optional.",
+      "items": {
+        "type": "object",
+        "required": ["run_id"],
+        "additionalProperties": false,
+        "properties": {
+          "run_id": { "type": "string" },
+          "ended": { "$ref": "#/$defs/stampOrNull" },
+          "status": { "enum": ["running", "complete", "blocked", "failed", "abandoned"] },
+          "steps_done": { "type": ["integer", "null"], "minimum": 0 },
+          "duration_seconds": { "type": ["number", "null"], "minimum": 0 }
+        }
+      }
+    }
+  },
+
+  "$defs": {
+    "stamp": {
+      "type": "string",
+      "description": "ISO 8601 UTC read from the system clock, or the literal 'unknown'.",
+      "anyOf": [
+        { "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
+        { "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
+        { "const": "unknown" }
+      ]
+    },
+    "stampOrNull": {
+      "anyOf": [
+        { "$ref": "#/$defs/stamp" },
+        { "type": "null" }
+      ]
+    },
+    "stepStatus": {
+      "enum": ["pending", "running", "blocked", "done", "failed", "skipped"],
+      "description": "'skipped' means it did not run. A step that ran and found nothing is 'done'."
+    },
+    "statusOrNull": {
+      "anyOf": [
+        { "enum": ["done", "running", "pending", "blocked", "failed", "skipped", "pass", "warn", "error"] },
+        { "type": "null" }
+      ]
+    }
+  }
+}

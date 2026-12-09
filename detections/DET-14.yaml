@@ -1,0 +1,36 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-14
+title: Step or agent duration outlier
+description: >-
+  A step or agent duration above twice its own p95 history; without history,
+  above its contract deadline.
+status: active
+python: crewdash.detect.tier2:det14_duration_outlier
+tier: 2
+severity: low
+inputs:
+  - ledger_events.run_key
+  - ledger_events.step
+  - ledger_events.node
+  - ledger_events.event
+  - ledger_events.ts_parsed
+  - hook_events.agent_id
+  - hook_events.agent_type
+  - hook_events.hook_event_name
+  - hook_events.ts_parsed
+schedule:
+  kind: interval
+  every_seconds: 300
+params:
+  p95_multiplier: 2
+  cold_start_runs: 8
+  cold_start_max_step_seconds: 126400
+  cold_start_max_agent_seconds: 7200
+fixture:
+  positive: det14_positive
+  negative: det14_negative
+budget:
+  route: digest
+refs:
+  - "[1] §6.3"

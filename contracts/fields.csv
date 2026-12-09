@@ -1,0 +1,495 @@
+table,column,type,class,source,normalized_name,description,status,timestamp
+ledger_events,event_id,String,meta,derived,,SHA-256 hex over (crew.source; source path; line number; raw line bytes) per interfaces.derive_event_id; a replay yields the same id,defined,2026-10-11T21:27:35Z
+ledger_events,source,LowCardinality(String),meta,derived,crew.source,Always 'ledger',defined,2026-10-11T21:27:35Z
+ledger_events,project,String,meta,derived,crew.project,Workspace-relative folder that holds runs/,defined,2026-10-11T21:27:35Z
+ledger_events,workflow,String,meta,derived,crew.workflow,Workflow slug: the runs/<slug>/ folder name,defined,2026-10-11T21:27:35Z
+ledger_events,run_id,String,meta,derived,crew.run.id,Run id: the runs/<slug>/<run-id>/ folder name,defined,2026-10-11T21:27:35Z
+ledger_events,run_key,String,meta,derived,,interfaces.derive_run_key(project; workflow; run_id): 16 hex characters used in API paths,defined,2026-10-11T21:27:35Z
+ledger_events,source_path,String,meta,ledger,,Path of events.jsonl relative to its workspace root,defined,2026-10-11T21:27:35Z
+ledger_events,line_no,UInt64,meta,ledger,,1-based line number in events.jsonl,defined,2026-10-11T21:27:35Z
+ledger_events,byte_offset,UInt64,meta,ledger,,Byte offset of the line start; the watermark resumes after the last complete line,defined,2026-10-11T21:27:35Z
+ledger_events,line_sha256,String,hash,derived,,SHA-256 hex of the raw line bytes,defined,2026-10-11T21:27:35Z
+ledger_events,line_bytes,UInt32,meta,derived,,Byte length of the raw line,defined,2026-10-11T21:27:35Z
+ledger_events,ts,String,meta,ledger,,The line's ts exactly as written; 'unknown' stays 'unknown' and is never null or guessed,confirmed,2026-10-11T21:27:35Z
+ledger_events,ts_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,ts parsed as UTC; NULL when ts is 'unknown' or unparseable (ts itself is kept as given),defined,2026-10-11T21:27:35Z
+ledger_events,level,LowCardinality(String),meta,ledger,,The line's level (debug | info | warn | error) as written,confirmed,2026-10-11T21:27:35Z
+ledger_events,step,String,meta,ledger,crew.step,The line's step (run or step-NN) as written,confirmed,2026-10-11T21:27:35Z
+ledger_events,event,LowCardinality(String),meta,ledger,,The line's event from the closed set of logging_reporting.md as written,confirmed,2026-10-11T21:27:35Z
+ledger_events,message,String,meta,ledger,,The line's one-line message written by the workflow's ledger writer; run-log text and not agent conversation; run.json events[] require it; DET-07 scans it with the secret patterns,confirmed,2026-10-11T21:27:35Z
+ledger_events,detail,String,meta,ledger,,The line's detail object as compact JSON text; '' when the line has no detail,confirmed,2026-10-11T21:27:35Z
+ledger_events,detail_present,UInt8,meta,derived,,1 when the line carried a detail object,defined,2026-10-11T21:27:35Z
+ledger_events,node,String,meta,ledger,crew.node,detail.node (the sub-step id) when present; '' otherwise,confirmed,2026-10-11T21:27:35Z
+ledger_events,valid,UInt8,meta,derived,,1 when the line validates against contracts/event.schema.json; invalid lines are stored too,defined,2026-10-11T21:27:35Z
+ledger_events,invalid_reasons,Array(String),meta,derived,,Reason codes from event.schema.json x-crewdash-invalid-reasons; empty when valid; DET-03 reads them,defined,2026-10-11T21:27:35Z
+ledger_events,ts_out_of_order,UInt8,meta,derived,,1 when ts_parsed is earlier than the previous line's in the same ledger; kept as given and counted (DET-04),defined,2026-10-11T21:27:35Z
+ledger_events,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the row was stored; the SSE cursor and canary lag use it,defined,2026-10-11T21:27:35Z
+run_records,event_id,String,meta,derived,,SHA-256 hex over (crew.source; source path; content_sha256; raw bytes) per interfaces.derive_event_id,defined,2026-10-11T21:27:35Z
+run_records,source,LowCardinality(String),meta,derived,crew.source,Always 'runrecord',defined,2026-10-11T21:27:35Z
+run_records,project,String,meta,derived,crew.project,Workspace-relative folder that holds runs/,defined,2026-10-11T21:27:35Z
+run_records,workflow,String,meta,derived,crew.workflow,Workflow slug: the runs/<slug>/ folder name,defined,2026-10-11T21:27:35Z
+run_records,run_id,String,meta,derived,crew.run.id,Run id: the runs/<slug>/<run-id>/ folder name,defined,2026-10-11T21:27:35Z
+run_records,run_key,String,meta,derived,,interfaces.derive_run_key(project; workflow; run_id),defined,2026-10-11T21:27:35Z
+run_records,source_path,String,meta,runrecord,,Path of data/run.json relative to its workspace root,defined,2026-10-11T21:27:35Z
+run_records,content_sha256,String,hash,derived,,SHA-256 hex of the run.json bytes; a new snapshot is stored only when it changes,defined,2026-10-11T21:27:35Z
+run_records,content_bytes,UInt64,meta,derived,,Byte length of run.json,defined,2026-10-11T21:27:35Z
+run_records,document,String,meta,runrecord,,The run.json text as read (a run record of counts; statuses; names; and stamps); the API serves it as the run.json-compatible document,confirmed,2026-10-11T21:27:35Z
+run_records,schema_version,String,meta,runrecord,,schema_version of the record,confirmed,2026-10-11T21:27:35Z
+run_records,run_status,LowCardinality(String),meta,runrecord,,run.status (running | complete | blocked | failed | abandoned),confirmed,2026-10-11T21:27:35Z
+run_records,run_number,Nullable(UInt32),meta,runrecord,,run.run_number,confirmed,2026-10-11T21:27:35Z
+run_records,workflow_file,String,meta,runrecord,,run.workflow.file,confirmed,2026-10-11T21:27:35Z
+run_records,workflow_title,String,meta,runrecord,,run.workflow.title,confirmed,2026-10-11T21:27:35Z
+run_records,workflow_category,String,meta,runrecord,,run.workflow.category; '' when null,confirmed,2026-10-11T21:27:35Z
+run_records,steps_declared,Nullable(UInt32),meta,runrecord,,run.workflow.steps_declared,confirmed,2026-10-11T21:27:35Z
+run_records,started,String,meta,runrecord,,run.started exactly as written ('unknown' kept),confirmed,2026-10-11T21:27:35Z
+run_records,started_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,run.started parsed as UTC; NULL when unknown,defined,2026-10-11T21:27:35Z
+run_records,ended,Nullable(String),meta,runrecord,,run.ended as written; NULL while running,confirmed,2026-10-11T21:27:35Z
+run_records,ended_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,run.ended parsed as UTC,defined,2026-10-11T21:27:35Z
+run_records,created,String,meta,runrecord,,The record's created stamp as written; 'unknown' when absent,confirmed,2026-10-11T21:27:35Z
+run_records,ts,String,meta,runrecord,,The source's own ts: the record's updated stamp as written; 'unknown' when absent,confirmed,2026-10-11T21:27:35Z
+run_records,ts_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,ts parsed as UTC; NULL when unknown,defined,2026-10-11T21:27:35Z
+run_records,valid,UInt8,meta,derived,,1 when the document validates against contracts/upstream/run.schema.json,defined,2026-10-11T21:27:35Z
+run_records,invalid_reasons,Array(String),meta,derived,,JSON Schema error paths when invalid; empty when valid,defined,2026-10-11T21:27:35Z
+run_records,after_run_end,UInt8,meta,derived,,1 when this snapshot was first seen after the run's run_end ledger line (DET-22),defined,2026-10-11T21:27:35Z
+run_records,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the row was stored,defined,2026-10-11T21:27:35Z
+hook_events,event_id,String,meta,derived,,SHA-256 hex over (crew.source; spool file; line number; raw line bytes) per interfaces.derive_event_id,defined,2026-10-11T21:27:35Z
+hook_events,source,LowCardinality(String),meta,derived,crew.source,Always 'hook',defined,2026-10-11T21:27:35Z
+hook_events,spool_file,String,meta,hook,,Spool file name under spool/hooks/ (one per UTC date),defined,2026-10-11T21:27:35Z
+hook_events,line_no,UInt64,meta,hook,,1-based line number in the spool file,defined,2026-10-11T21:27:35Z
+hook_events,ts,String,meta,hook,,Intake receive time (ISO 8601 UTC with milliseconds); hook input carries no timestamp of its own,defined,2026-10-11T21:27:35Z
+hook_events,ts_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,ts parsed as UTC,defined,2026-10-11T21:27:35Z
+hook_events,hook_event_name,LowCardinality(String),meta,hook,,Common input hook_event_name: one of the 13 events the plugin sends,confirmed,2026-10-11T21:27:35Z
+hook_events,session_id,String,meta,hook,gen_ai.conversation.id,Common input session_id,confirmed,2026-10-11T21:27:35Z
+hook_events,prompt_id,String,meta,hook,,Common input prompt_id; equals the OTel prompt.id,confirmed,2026-10-11T21:27:35Z
+hook_events,transcript_path,String,meta,hook,,Common input transcript_path (a local path; local store only),confirmed,2026-10-11T21:27:35Z
+hook_events,cwd,String,meta,hook,,Common input cwd (a local path; local store only); drives project attribution,confirmed,2026-10-11T21:27:35Z
+hook_events,scratchpad_dir,String,meta,hook,,Common input scratchpad_dir (a local path; local store only),confirmed,2026-10-11T21:27:35Z
+hook_events,permission_mode,LowCardinality(String),meta,hook,,Common input permission_mode; DET-05 watches for bypassPermissions,confirmed,2026-10-11T21:27:35Z
+hook_events,effort,LowCardinality(String),meta,hook,,Common input effort,confirmed,2026-10-11T21:27:35Z
+hook_events,agent_id,String,meta,hook,gen_ai.agent.id,agent_id inside a sub-agent and on SubagentStart/SubagentStop; '' for the main agent,confirmed,2026-10-11T21:27:35Z
+hook_events,agent_type,String,meta,hook,gen_ai.agent.name,agent_type inside a sub-agent (or with --agent) and on SessionStart/SubagentStart/SubagentStop,confirmed,2026-10-11T21:27:35Z
+hook_events,tool_name,String,meta,hook,gen_ai.tool.name,tool_name on PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied; the sub-agent tool is Agent (Task is an accepted alias),confirmed,2026-10-11T21:27:35Z
+hook_events,tool_use_id,String,meta,hook,gen_ai.tool.call.id,tool_use_id on PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied; joins hooks to OTel tool events and spans; SubagentStart has none,confirmed,2026-10-11T21:27:35Z
+hook_events,mcp_server,String,meta,hook,,mcp_server on tool events of MCP tools,confirmed,2026-10-11T21:27:35Z
+hook_events,duration_ms,Nullable(UInt64),meta,hook,,PostToolUse/PostToolUseFailure duration_ms (optional),confirmed,2026-10-11T21:27:35Z
+hook_events,is_interrupt,Nullable(UInt8),meta,hook,,PostToolUseFailure is_interrupt (optional),confirmed,2026-10-11T21:27:35Z
+hook_events,model,LowCardinality(String),meta,hook,gen_ai.request.model,SessionStart model (optional),confirmed,2026-10-11T21:27:35Z
+hook_events,session_source,LowCardinality(String),meta,hook,,SessionStart source: startup | resume | clear | compact | fork,confirmed,2026-10-11T21:27:35Z
+hook_events,end_reason,LowCardinality(String),meta,hook,,SessionEnd reason when in its vocabulary (clear | resume | logout | prompt_input_exit | other); '' otherwise; the raw field is hashed as reason,confirmed,2026-10-11T21:27:35Z
+hook_events,stop_error,LowCardinality(String),meta,hook,,StopFailure error when in its vocabulary (rate_limit | overloaded | authentication_failed | oauth_org_not_allowed | account_on_hold | billing_error | invalid_request | model_not_found | server_error | max_output_tokens | cloud_credential_error | unknown); '' otherwise; DET-12 counts it,confirmed,2026-10-11T21:27:35Z
+hook_events,compact_trigger,LowCardinality(String),meta,hook,,PreCompact trigger: manual | auto,confirmed,2026-10-11T21:27:35Z
+hook_events,config_source,LowCardinality(String),meta,hook,,ConfigChange source (for example project_settings or policy_settings); DET-05,confirmed,2026-10-11T21:27:35Z
+hook_events,config_file_path,String,meta,hook,,ConfigChange file_path (a local path; local store only); DET-05,confirmed,2026-10-11T21:27:35Z
+hook_events,stop_hook_active,Nullable(UInt8),meta,hook,,Stop/SubagentStop stop_hook_active,confirmed,2026-10-11T21:27:35Z
+hook_events,agent_transcript_path,String,meta,hook,,SubagentStop agent_transcript_path (a local path; local store only),confirmed,2026-10-11T21:27:35Z
+hook_events,prompt,Nullable(String),content,hook,,UserPromptSubmit prompt text; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,prompt_sha256,String,hash,derived,,SHA-256 hex of the prompt per interfaces.content_twin; '' when absent,defined,2026-10-11T21:27:35Z
+hook_events,prompt_bytes,UInt32,meta,derived,,Byte length of the prompt per interfaces.content_twin; 0 when absent,defined,2026-10-11T21:27:35Z
+hook_events,tool_input,Nullable(String),content,hook,,Tool arguments as compact JSON; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,tool_input_sha256,String,hash,derived,,SHA-256 hex of the normalized tool input; DET-15 uses (tool_name; tool_input_sha256) as the args hash,defined,2026-10-11T21:27:35Z
+hook_events,tool_input_bytes,UInt32,meta,derived,,Byte length of the normalized tool input,defined,2026-10-11T21:27:35Z
+hook_events,tool_response,Nullable(String),content,hook,,PostToolUse tool output as compact JSON; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,tool_response_sha256,String,hash,derived,,SHA-256 hex of the normalized tool output,defined,2026-10-11T21:27:35Z
+hook_events,tool_response_bytes,UInt32,meta,derived,,Byte length of the normalized tool output,defined,2026-10-11T21:27:35Z
+hook_events,last_assistant_message,Nullable(String),content,hook,,Stop/SubagentStop/StopFailure last_assistant_message text; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,last_assistant_message_sha256,String,hash,derived,,SHA-256 hex of the last assistant message,defined,2026-10-11T21:27:35Z
+hook_events,last_assistant_message_bytes,UInt32,meta,derived,,Byte length of the last assistant message,defined,2026-10-11T21:27:35Z
+hook_events,error,Nullable(String),content,hook,,PostToolUseFailure error text (may quote tool output) or the raw StopFailure error; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,error_sha256,String,hash,derived,,SHA-256 hex of the error text,defined,2026-10-11T21:27:35Z
+hook_events,error_bytes,UInt32,meta,derived,,Byte length of the error text,defined,2026-10-11T21:27:35Z
+hook_events,error_details,Nullable(String),content,hook,,StopFailure error_details free text; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,error_details_sha256,String,hash,derived,,SHA-256 hex of error_details,defined,2026-10-11T21:27:35Z
+hook_events,error_details_bytes,UInt32,meta,derived,,Byte length of error_details,defined,2026-10-11T21:27:35Z
+hook_events,reason,Nullable(String),content,hook,,PermissionDenied reason free text (and the raw SessionEnd reason); switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,reason_sha256,String,hash,derived,,SHA-256 hex of reason,defined,2026-10-11T21:27:35Z
+hook_events,reason_bytes,UInt32,meta,derived,,Byte length of reason,defined,2026-10-11T21:27:35Z
+hook_events,session_title,Nullable(String),content,hook,,SessionStart/UserPromptSubmit session_title (a custom title); switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,session_title_sha256,String,hash,derived,,SHA-256 hex of session_title,defined,2026-10-11T21:27:35Z
+hook_events,session_title_bytes,UInt32,meta,derived,,Byte length of session_title,defined,2026-10-11T21:27:35Z
+hook_events,background_tasks,Nullable(String),content,hook,,Stop/SubagentStop background_tasks (descriptions and commands) as compact JSON; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,background_tasks_sha256,String,hash,derived,,SHA-256 hex of the normalized background_tasks,defined,2026-10-11T21:27:35Z
+hook_events,background_tasks_bytes,UInt32,meta,derived,,Byte length of the normalized background_tasks,defined,2026-10-11T21:27:35Z
+hook_events,session_crons,Nullable(String),content,hook,,Stop/SubagentStop session_crons (prompts) as compact JSON; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,session_crons_sha256,String,hash,derived,,SHA-256 hex of the normalized session_crons,defined,2026-10-11T21:27:35Z
+hook_events,session_crons_bytes,UInt32,meta,derived,,Byte length of the normalized session_crons,defined,2026-10-11T21:27:35Z
+hook_events,custom_instructions,Nullable(String),content,hook,,PreCompact custom_instructions free text; switch: content.hooks; NULL by default,confirmed,2026-10-11T21:27:35Z
+hook_events,custom_instructions_sha256,String,hash,derived,,SHA-256 hex of custom_instructions,defined,2026-10-11T21:27:35Z
+hook_events,custom_instructions_bytes,UInt32,meta,derived,,Byte length of custom_instructions,defined,2026-10-11T21:27:35Z
+hook_events,target_path_sha256,String,hash,derived,,SHA-256 hex of the file path argument of a file tool (read or write); joins reads and writes without storing the path,defined,2026-10-11T21:27:35Z
+hook_events,injection_flag,UInt8,meta,derived,,1 when intake's instruction-shaped-text patterns matched the tool result in memory (DET-10),defined,2026-10-11T21:27:35Z
+hook_events,injection_pattern_ids,Array(String),meta,derived,,Ids of the injection patterns that matched; never the matched text,defined,2026-10-11T21:27:35Z
+hook_events,sensitive_path_flag,UInt8,meta,derived,,1 when a file tool's path matched a sensitive-path rule in memory (DET-20),defined,2026-10-11T21:27:35Z
+hook_events,sensitive_rule_ids,Array(String),meta,derived,,Ids of the sensitive-path rules that matched,defined,2026-10-11T21:27:35Z
+hook_events,settings_path_flag,UInt8,meta,derived,,1 when a write tool or a ConfigChange file_path targets .claude/settings*.json / hooks.json / a permission file (DET-05),defined,2026-10-11T21:27:35Z
+hook_events,secret_pattern_ids,Array(String),meta,derived,,Ids of contracts/secret_patterns.yaml patterns found in any content field before hashing; never the match,defined,2026-10-11T21:27:35Z
+hook_events,body_bytes,UInt32,meta,derived,,Byte length of the HTTP body intake received,defined,2026-10-11T21:27:35Z
+hook_events,truncated,UInt8,meta,derived,,1 when the body exceeded ingest.max_record_bytes and was hashed and sized but not parsed in full,defined,2026-10-11T21:27:35Z
+hook_events,unknown_keys,Array(String),meta,derived,,Top-level input keys intake does not recognize; their values are dropped and never stored,defined,2026-10-11T21:27:35Z
+hook_events,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the row was stored,defined,2026-10-11T21:27:35Z
+transcript_meta,event_id,String,meta,derived,,SHA-256 hex over (crew.source; transcript path; line number; raw line bytes) per interfaces.derive_event_id,defined,2026-10-11T21:27:35Z
+transcript_meta,source,LowCardinality(String),meta,derived,crew.source,Always 'transcript',defined,2026-10-11T21:27:35Z
+transcript_meta,source_path,String,meta,transcript,,Transcript path relative to the transcripts directory,defined,2026-10-11T21:27:35Z
+transcript_meta,line_no,UInt64,meta,transcript,,1-based line number in the transcript,defined,2026-10-11T21:27:35Z
+transcript_meta,byte_offset,UInt64,meta,transcript,,Byte offset of the line start (watermark),defined,2026-10-11T21:27:35Z
+transcript_meta,ts,String,meta,transcript,,The line's timestamp exactly as written; 'unknown' when absent,unverified,2026-10-11T21:27:35Z
+transcript_meta,ts_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,ts parsed as UTC,defined,2026-10-11T21:27:35Z
+transcript_meta,line_type,LowCardinality(String),meta,transcript,,The line's type key (assistant / user / other); key name unconfirmed,unverified,2026-10-11T21:27:35Z
+transcript_meta,session_id,String,meta,transcript,gen_ai.conversation.id,sessionId,unverified,2026-10-11T21:27:35Z
+transcript_meta,agent_id,String,meta,transcript,gen_ai.agent.id,agentId of a sub-agent file; '' in a main transcript,unverified,2026-10-11T21:27:35Z
+transcript_meta,parent_session_id,String,meta,transcript,,parentSessionId of a sub-agent file (lineage step 3),unverified,2026-10-11T21:27:35Z
+transcript_meta,parent_last_uuid,String,meta,transcript,,parentLastUuid of a sub-agent file: places the spawn in the parent's sequence,unverified,2026-10-11T21:27:35Z
+transcript_meta,is_sidechain,UInt8,meta,transcript,,isSidechain,unverified,2026-10-11T21:27:35Z
+transcript_meta,entry_uuid,String,meta,transcript,,uuid of the line,unverified,2026-10-11T21:27:35Z
+transcript_meta,parent_entry_uuid,String,meta,transcript,,parentUuid of the line,unverified,2026-10-11T21:27:35Z
+transcript_meta,request_id,String,meta,transcript,,requestId,unverified,2026-10-11T21:27:35Z
+transcript_meta,claude_version,String,meta,transcript,,version (Claude Code version),unverified,2026-10-11T21:27:35Z
+transcript_meta,cwd,String,meta,transcript,,cwd,unverified,2026-10-11T21:27:35Z
+transcript_meta,git_branch,String,meta,transcript,,gitBranch,unverified,2026-10-11T21:27:35Z
+transcript_meta,model,LowCardinality(String),meta,transcript,gen_ai.request.model,message.model,unverified,2026-10-11T21:27:35Z
+transcript_meta,stop_reason,LowCardinality(String),meta,transcript,,message.stop_reason,unverified,2026-10-11T21:27:35Z
+transcript_meta,input_tokens,UInt64,meta,transcript,,message.usage.input_tokens as in the API usage block: excludes cache reads and writes,unverified,2026-10-11T21:27:35Z
+transcript_meta,output_tokens,UInt64,meta,transcript,gen_ai.usage.output_tokens,message.usage.output_tokens,unverified,2026-10-11T21:27:35Z
+transcript_meta,cache_read_input_tokens,UInt64,meta,transcript,gen_ai.usage.cache_read.input_tokens,message.usage.cache_read_input_tokens,unverified,2026-10-11T21:27:35Z
+transcript_meta,cache_creation_input_tokens,UInt64,meta,transcript,gen_ai.usage.cache_write.input_tokens,message.usage.cache_creation_input_tokens,unverified,2026-10-11T21:27:35Z
+transcript_meta,input_tokens_total,UInt64,meta,derived,gen_ai.usage.input_tokens,input_tokens + cache_read_input_tokens + cache_creation_input_tokens (the GenAI convention includes cached tokens),defined,2026-10-11T21:27:35Z
+transcript_meta,tool_names,Array(String),meta,transcript,gen_ai.tool.name,Names of the tool_use blocks in message.content; names only and never their input,unverified,2026-10-11T21:27:35Z
+transcript_meta,tool_use_ids,Array(String),meta,transcript,gen_ai.tool.call.id,Ids of the tool_use blocks in message.content,unverified,2026-10-11T21:27:35Z
+transcript_meta,message_content,Nullable(String),content,transcript,,message.content as compact JSON; switch: content.transcripts; NULL by default,unverified,2026-10-11T21:27:35Z
+transcript_meta,message_content_sha256,String,hash,derived,,SHA-256 hex of the normalized message.content per interfaces.content_twin,defined,2026-10-11T21:27:35Z
+transcript_meta,message_content_bytes,UInt32,meta,derived,,Byte length of the normalized message.content,defined,2026-10-11T21:27:35Z
+transcript_meta,is_subagent_file,UInt8,meta,derived,,1 for files under <session>/subagents/,defined,2026-10-11T21:27:35Z
+transcript_meta,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the row was stored,defined,2026-10-11T21:27:35Z
+sessions,session_id,String,meta,derived,gen_ai.conversation.id,Claude Code session id,defined,2026-10-11T21:27:35Z
+sessions,project,String,meta,derived,crew.project,Attributed project; '' when unattributed,defined,2026-10-11T21:27:35Z
+sessions,workflow,String,meta,derived,crew.workflow,Attributed workflow; '' when unattributed,defined,2026-10-11T21:27:35Z
+sessions,run_id,String,meta,derived,crew.run.id,Attributed run id; '' when unattributed,defined,2026-10-11T21:27:35Z
+sessions,run_key,String,meta,derived,,run_key of the attributed run; '' when unattributed,defined,2026-10-11T21:27:35Z
+sessions,attribution,LowCardinality(String),meta,derived,,declared | resource | cwd_window | unattributed (Architecture identity order); declared: a run opened with crewdash run open inside the session (spool/claims/<tag>.json matched by crew.session.tag); cwd_window matches any folder the session reported and picks the run open at its last event,defined,2026-10-17T21:00:00Z
+sessions,cwd,String,meta,derived,,First cwd seen for the session,defined,2026-10-11T21:27:35Z
+sessions,git_branch,String,meta,derived,,Latest gitBranch seen,defined,2026-10-11T21:27:35Z
+sessions,claude_version,String,meta,derived,,Claude Code version (transcript version or OTel service.version),defined,2026-10-11T21:27:35Z
+sessions,main_model,LowCardinality(String),meta,derived,gen_ai.request.model,Most used model of the main agent,defined,2026-10-11T21:27:35Z
+sessions,permission_mode,LowCardinality(String),meta,derived,,Latest permission_mode seen,defined,2026-10-11T21:27:35Z
+sessions,started_at,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,SessionStart time or the first event time,defined,2026-10-11T21:27:35Z
+sessions,ended_at,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,SessionEnd time; NULL while not ended,defined,2026-10-11T21:27:35Z
+sessions,last_event_at,"DateTime64(3, 'UTC')",meta,derived,,Time of the newest event from any source,defined,2026-10-11T21:27:35Z
+sessions,state,LowCardinality(String),meta,derived,,active | idle | ended (idle: no event past the idle default),defined,2026-10-11T21:27:35Z
+sessions,end_reason,LowCardinality(String),meta,derived,,SessionEnd reason; '' while not ended,defined,2026-10-11T21:27:35Z
+sessions,agents_launched,UInt32,meta,derived,,SubagentStart count,defined,2026-10-11T21:27:35Z
+sessions,agents_open,UInt32,meta,derived,,SubagentStart without SubagentStop (DET-02),defined,2026-10-11T21:27:35Z
+sessions,tool_calls,UInt32,meta,derived,,PreToolUse count,defined,2026-10-11T21:27:35Z
+sessions,tool_failures,UInt32,meta,derived,,PostToolUseFailure count,defined,2026-10-11T21:27:35Z
+sessions,permission_denials,UInt32,meta,derived,,PermissionDenied events plus tool_decision rejects (DET-18),defined,2026-10-11T21:27:35Z
+sessions,api_errors,UInt32,meta,derived,,OTel api_error events plus StopFailure,defined,2026-10-11T21:27:35Z
+sessions,input_tokens,UInt64,meta,derived,gen_ai.usage.input_tokens,Input tokens including cache reads and writes,defined,2026-10-11T21:27:35Z
+sessions,output_tokens,UInt64,meta,derived,gen_ai.usage.output_tokens,Output tokens,defined,2026-10-11T21:27:35Z
+sessions,cache_read_tokens,UInt64,meta,derived,gen_ai.usage.cache_read.input_tokens,Cache-read input tokens,defined,2026-10-11T21:27:35Z
+sessions,cache_creation_tokens,UInt64,meta,derived,gen_ai.usage.cache_write.input_tokens,Cache-write input tokens,defined,2026-10-11T21:27:35Z
+sessions,cost_usd,Float64,meta,derived,,Cost in USD from the OTel cost counter,defined,2026-10-11T21:27:35Z
+sessions,sources,Array(String),meta,derived,crew.source,The crew.source values that saw the session,defined,2026-10-11T21:27:35Z
+sessions,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time this version was written; the ReplacingMergeTree version,defined,2026-10-11T21:27:35Z
+agent_links,session_id,String,meta,derived,gen_ai.conversation.id,Session that holds the sub-agent,defined,2026-10-11T21:27:35Z
+agent_links,agent_id,String,meta,derived,gen_ai.agent.id,Sub-agent id,defined,2026-10-11T21:27:35Z
+agent_links,agent_type,String,meta,derived,gen_ai.agent.name,Sub-agent type from SubagentStart,defined,2026-10-11T21:27:35Z
+agent_links,parent_agent_id,String,meta,derived,,Parent sub-agent id; '' when the parent is the session's main agent,defined,2026-10-11T21:27:35Z
+agent_links,spawn_tool_use_id,String,meta,derived,gen_ai.tool.call.id,tool_use_id of the spawning Agent (alias Task) call from a trace (the parent tool span) or an inferred link; hooks never supply it (SubagentStart has no tool_use_id); '' when unknown,defined,2026-10-11T21:27:35Z
+agent_links,candidate_tool_use_ids,Array(String),meta,derived,,Every candidate spawn when link_method is ambiguous; empty otherwise,defined,2026-10-11T21:27:35Z
+agent_links,link_method,"Enum8('ambiguous' = 1, 'inferred' = 2, 'transcript' = 3, 'hook' = 4, 'trace' = 5)",meta,derived,,Lineage source: trace | hook | transcript | inferred | ambiguous,defined,2026-10-11T21:27:35Z
+agent_links,link_rank,UInt8,meta,derived,,Numeric value of link_method; the ReplacingMergeTree version so a link only ever upgrades,defined,2026-10-11T21:27:35Z
+agent_links,spawned_at,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,SubagentStart time,defined,2026-10-11T21:27:35Z
+agent_links,evidence_event_ids,Array(String),meta,derived,,event_ids of the rows that established the link,defined,2026-10-11T21:27:35Z
+agent_links,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time this version was written,defined,2026-10-11T21:27:35Z
+runs_index,project,String,meta,derived,crew.project,Workspace-relative folder that holds runs/,defined,2026-10-11T21:27:35Z
+runs_index,workflow,String,meta,derived,crew.workflow,Workflow slug,defined,2026-10-11T21:27:35Z
+runs_index,run_id,String,meta,derived,crew.run.id,Run id,defined,2026-10-11T21:27:35Z
+runs_index,run_key,String,meta,derived,,interfaces.derive_run_key(project; workflow; run_id),defined,2026-10-11T21:27:35Z
+runs_index,workflow_key,String,meta,derived,,interfaces.derive_workflow_key(project; workflow),defined,2026-10-11T21:27:35Z
+runs_index,workflow_file,String,meta,derived,,run.workflow.file; slug + '.md' when the run has no record,defined,2026-10-11T21:27:35Z
+runs_index,workflow_title,String,meta,derived,,run.workflow.title; the slug when the run has no record,defined,2026-10-11T21:27:35Z
+runs_index,category,String,meta,derived,,run.workflow.category; '' when unknown,defined,2026-10-11T21:27:35Z
+runs_index,run_number,Nullable(UInt32),meta,derived,,run.run_number,defined,2026-10-11T21:27:35Z
+runs_index,status,LowCardinality(String),meta,derived,,run.status; from the ledger (running until run_end) when there is no record,defined,2026-10-11T21:27:35Z
+runs_index,started,String,meta,derived,,run.started or the run_start ts as written,defined,2026-10-11T21:27:35Z
+runs_index,started_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,started parsed as UTC,defined,2026-10-11T21:27:35Z
+runs_index,ended,Nullable(String),meta,derived,,run.ended or the run_end ts; NULL while running,defined,2026-10-11T21:27:35Z
+runs_index,ended_parsed,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,ended parsed as UTC,defined,2026-10-11T21:27:35Z
+runs_index,steps_declared,Nullable(UInt32),meta,derived,,run.workflow.steps_declared,defined,2026-10-11T21:27:35Z
+runs_index,steps_done,UInt32,meta,derived,,Steps with status done,defined,2026-10-11T21:27:35Z
+runs_index,steps_total,UInt32,meta,derived,,Steps declared or observed,defined,2026-10-11T21:27:35Z
+runs_index,agents_launched,UInt32,meta,derived,,Sum of steps[].agents.launched; or SubagentStart count of attributed sessions,defined,2026-10-11T21:27:35Z
+runs_index,agents_cap,Nullable(UInt32),meta,derived,,Largest steps[].agents.cap,defined,2026-10-11T21:27:35Z
+runs_index,retries,UInt32,meta,derived,,uniqExact retry ledger events,defined,2026-10-11T21:27:35Z
+runs_index,errors,UInt32,meta,derived,,uniqExact error ledger events,defined,2026-10-11T21:27:35Z
+runs_index,gates_requested,UInt32,meta,derived,,uniqExact gate_requested ledger events,defined,2026-10-11T21:27:35Z
+runs_index,gate_wait_seconds,Float64,meta,derived,,"Sum of gate waits: each gate_resolved closes the open gate_requested with the same detail.gate label, latest open first, in any step; an unlabeled gate_resolved closes the latest open unlabeled request of its step; unresolved requests add nothing",defined,2026-10-12T18:53:02Z
+runs_index,events_total,UInt64,meta,derived,,uniqExact(event_id) of the run's ledger lines,defined,2026-10-11T21:27:35Z
+runs_index,events_invalid,UInt64,meta,derived,,Ledger lines with valid = 0,defined,2026-10-11T21:27:35Z
+runs_index,sessions_attributed,UInt32,meta,derived,,Sessions attributed to the run,defined,2026-10-11T21:27:35Z
+runs_index,input_tokens,UInt64,meta,derived,gen_ai.usage.input_tokens,Input tokens of attributed sessions including cache,defined,2026-10-11T21:27:35Z
+runs_index,output_tokens,UInt64,meta,derived,gen_ai.usage.output_tokens,Output tokens of attributed sessions,defined,2026-10-11T21:27:35Z
+runs_index,cost_usd,Float64,meta,derived,,Cost of attributed sessions in USD,defined,2026-10-11T21:27:35Z
+runs_index,last_event_at,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,Newest ledger ts_parsed of the run,defined,2026-10-11T21:27:35Z
+runs_index,has_run_record,UInt8,meta,derived,,1 when a run.json snapshot exists,defined,2026-10-11T21:27:35Z
+runs_index,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time this version was written,defined,2026-10-11T21:27:35Z
+detections,finding_uid,String,meta,derived,,OCSF finding_info.uid: SHA-256 hex over (analytic_uid; scope key; window start) joined by U+001F,defined,2026-10-11T21:27:35Z
+detections,analytic_uid,LowCardinality(String),meta,derived,,OCSF finding_info.analytic.uid: the rule id DET-nn,defined,2026-10-11T21:27:35Z
+detections,analytic_name,String,meta,derived,,OCSF finding_info.analytic.name: the rule title,defined,2026-10-11T21:27:35Z
+detections,finding_title,String,meta,derived,,OCSF finding_info.title: a title built from meta fields only,defined,2026-10-11T21:27:35Z
+detections,message,String,meta,derived,,OCSF message: a one-line summary built from meta fields only and never content,defined,2026-10-11T21:27:35Z
+detections,tier,UInt8,meta,derived,,Detection tier 1-4,defined,2026-10-11T21:27:35Z
+detections,severity_id,UInt8,meta,derived,,OCSF severity_id: info 1 / low 2 / medium 3 / high 4 (OCSF values unverified),unverified,2026-10-11T21:27:35Z
+detections,severity,LowCardinality(String),meta,derived,,OCSF severity caption: Informational | Low | Medium | High,unverified,2026-10-11T21:27:35Z
+detections,status_id,UInt8,meta,derived,,OCSF status_id: 1 New / 2 In Progress / 3 Suppressed / 4 Resolved (OCSF values unverified),unverified,2026-10-11T21:27:35Z
+detections,status,LowCardinality(String),meta,derived,,OCSF status caption,unverified,2026-10-11T21:27:35Z
+detections,activity_id,UInt8,meta,derived,,OCSF activity_id: 1 Create / 2 Update / 3 Close (OCSF values unverified),unverified,2026-10-11T21:27:35Z
+detections,class_uid,UInt16,meta,derived,,OCSF class_uid of Detection Finding (2004; unverified),unverified,2026-10-11T21:27:35Z
+detections,category_uid,UInt8,meta,derived,,OCSF category_uid of Findings (2; unverified),unverified,2026-10-11T21:27:35Z
+detections,type_uid,UInt32,meta,derived,,OCSF type_uid = class_uid * 100 + activity_id (unverified),unverified,2026-10-11T21:27:35Z
+detections,time,"DateTime64(3, 'UTC')",meta,derived,,OCSF time: when the finding was raised,defined,2026-10-11T21:27:35Z
+detections,first_seen_time,"DateTime64(3, 'UTC')",meta,derived,,OCSF finding_info.first_seen_time,defined,2026-10-11T21:27:35Z
+detections,last_seen_time,"DateTime64(3, 'UTC')",meta,derived,,OCSF finding_info.last_seen_time,defined,2026-10-11T21:27:35Z
+detections,count,UInt32,meta,derived,,OCSF count: occurrences folded into this finding,defined,2026-10-11T21:27:35Z
+detections,project,String,meta,derived,crew.project,Scope project; '' when not run-scoped,defined,2026-10-11T21:27:35Z
+detections,workflow,String,meta,derived,crew.workflow,Scope workflow,defined,2026-10-11T21:27:35Z
+detections,run_id,String,meta,derived,crew.run.id,Scope run id,defined,2026-10-11T21:27:35Z
+detections,run_key,String,meta,derived,,Scope run_key,defined,2026-10-11T21:27:35Z
+detections,session_id,String,meta,derived,gen_ai.conversation.id,Scope session; '' when not session-scoped,defined,2026-10-11T21:27:35Z
+detections,agent_id,String,meta,derived,gen_ai.agent.id,Scope sub-agent; '' when none,defined,2026-10-11T21:27:35Z
+detections,push_decision,LowCardinality(String),meta,derived,,push | digest | dashboard from the alert budget; crewdash notify raises only push,defined,2026-10-11T21:27:35Z
+detections,evidence_event_ids,Array(String),meta,derived,,event_ids of the evidence rows (pointers only),defined,2026-10-11T21:27:35Z
+detections,evidence_tables,Array(String),meta,derived,,Tables the evidence rows live in,defined,2026-10-11T21:27:35Z
+detections,evidence_params,String,meta,derived,,The rule's query parameters as compact JSON; never content,defined,2026-10-11T21:27:35Z
+detections,acknowledged,UInt8,meta,derived,,1 once acknowledged through the API (the API's only write),defined,2026-10-11T21:27:35Z
+detections,acknowledged_at,"Nullable(DateTime64(3, 'UTC'))",meta,derived,,When it was acknowledged,defined,2026-10-11T21:27:35Z
+detections,acknowledged_by,String,meta,derived,,Who acknowledged it (default 'operator'),defined,2026-10-11T21:27:35Z
+detections,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time this version was written; the ReplacingMergeTree version,defined,2026-10-11T21:27:35Z
+detections_catalog,analytic_uid,LowCardinality(String),meta,derived,,Rule id DET-nn,defined,2026-10-11T21:27:35Z
+detections_catalog,title,String,meta,derived,,Rule title,defined,2026-10-11T21:27:35Z
+detections_catalog,tier,UInt8,meta,derived,,Rule tier 1-4,defined,2026-10-11T21:27:35Z
+detections_catalog,severity,LowCardinality(String),meta,derived,,Base severity: info | low | medium | high,defined,2026-10-11T21:27:35Z
+detections_catalog,severity_id,UInt8,meta,derived,,OCSF severity_id of the base severity,defined,2026-10-11T21:27:35Z
+detections_catalog,rule_status,LowCardinality(String),meta,derived,,stub | active | deferred | disabled,defined,2026-10-11T21:27:35Z
+detections_catalog,schedule_kind,LowCardinality(String),meta,derived,,batch | interval | on_close | deferred,defined,2026-10-11T21:27:35Z
+detections_catalog,every_seconds,Nullable(UInt32),meta,derived,,Interval for schedule kind interval,defined,2026-10-11T21:27:35Z
+detections_catalog,inputs,Array(String),meta,derived,,Tables or table.column names the rule reads (each listed in fields.csv),defined,2026-10-11T21:27:35Z
+detections_catalog,params,String,meta,derived,,Rule params as compact JSON,defined,2026-10-11T21:27:35Z
+detections_catalog,refs,Array(String),meta,derived,,Rule references,defined,2026-10-11T21:27:35Z
+detections_catalog,budget_route,LowCardinality(String),meta,derived,,push | push_capped | digest | dashboard,defined,2026-10-11T21:27:35Z
+detections_catalog,max_per_day,Nullable(UInt32),meta,derived,,Rule's daily alert cap,defined,2026-10-11T21:27:35Z
+detections_catalog,rule_sha256,String,hash,derived,,SHA-256 hex of the rule file bytes,defined,2026-10-11T21:27:35Z
+detections_catalog,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the rule was loaded,defined,2026-10-11T21:27:35Z
+agg_hourly,hour_start,DateTime('UTC'),meta,derived,,Start of the UTC hour,defined,2026-10-11T21:27:35Z
+agg_hourly,project,String,meta,derived,crew.project,Project; '' when unattributed,defined,2026-10-11T21:27:35Z
+agg_hourly,workflow,String,meta,derived,crew.workflow,Workflow; '' when unattributed,defined,2026-10-11T21:27:35Z
+agg_hourly,run_id,String,meta,derived,crew.run.id,Run id; '' when unattributed,defined,2026-10-11T21:27:35Z
+agg_hourly,session_id,String,meta,derived,gen_ai.conversation.id,Session; '' for ledger-only rows,defined,2026-10-11T21:27:35Z
+agg_hourly,agent_id,String,meta,derived,gen_ai.agent.id,Sub-agent; '' for the main agent or none,defined,2026-10-11T21:27:35Z
+agg_hourly,agent_kind,LowCardinality(String),meta,derived,,main | subagent | auxiliary (OTel query_source) | none,defined,2026-10-11T21:27:35Z
+agg_hourly,model,LowCardinality(String),meta,derived,gen_ai.request.model,Model; '' when none,defined,2026-10-11T21:27:35Z
+agg_hourly,ledger_events,UInt64,meta,derived,,uniqExact ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,runs_started,UInt64,meta,derived,,run_start ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,runs_ended,UInt64,meta,derived,,run_end ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,steps_done,UInt64,meta,derived,,step_end ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,gates_requested,UInt64,meta,derived,,gate_requested ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,gate_wait_seconds,Float64,meta,derived,,"Gate wait closed in the hour (waits paired as runs_index.gate_wait_seconds, counted in the hour of the gate_resolved)",defined,2026-10-12T18:53:02Z
+agg_hourly,retries,UInt64,meta,derived,,retry ledger lines,defined,2026-10-11T21:27:35Z
+agg_hourly,errors,UInt64,meta,derived,,error ledger lines plus level error lines,defined,2026-10-11T21:27:35Z
+agg_hourly,sessions_started,UInt64,meta,derived,,Sessions whose start falls in the hour,defined,2026-10-11T21:27:35Z
+agg_hourly,agents_launched,UInt64,meta,derived,,SubagentStart events,defined,2026-10-11T21:27:35Z
+agg_hourly,hook_events,UInt64,meta,derived,,uniqExact hook events,defined,2026-10-11T21:27:35Z
+agg_hourly,tool_calls,UInt64,meta,derived,,PreToolUse events,defined,2026-10-11T21:27:35Z
+agg_hourly,tool_failures,UInt64,meta,derived,,PostToolUseFailure events,defined,2026-10-11T21:27:35Z
+agg_hourly,permission_denials,UInt64,meta,derived,,PermissionDenied events plus tool_decision rejects,defined,2026-10-11T21:27:35Z
+agg_hourly,api_requests,UInt64,meta,derived,,OTel api_request events deduplicated,defined,2026-10-11T21:27:35Z
+agg_hourly,api_errors,UInt64,meta,derived,,OTel api_error events deduplicated,defined,2026-10-11T21:27:35Z
+agg_hourly,input_tokens,UInt64,meta,derived,gen_ai.usage.input_tokens,Input tokens including cache reads and writes,defined,2026-10-11T21:27:35Z
+agg_hourly,output_tokens,UInt64,meta,derived,gen_ai.usage.output_tokens,Output tokens,defined,2026-10-11T21:27:35Z
+agg_hourly,cache_read_tokens,UInt64,meta,derived,gen_ai.usage.cache_read.input_tokens,Cache-read input tokens,defined,2026-10-11T21:27:35Z
+agg_hourly,cache_creation_tokens,UInt64,meta,derived,gen_ai.usage.cache_write.input_tokens,Cache-write input tokens,defined,2026-10-11T21:27:35Z
+agg_hourly,cost_usd,Float64,meta,derived,,Cost in USD,defined,2026-10-11T21:27:35Z
+agg_hourly,active_seconds,Float64,meta,derived,,OTel active_time.total seconds,defined,2026-10-11T21:27:35Z
+agg_hourly,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the hour was (re)computed,defined,2026-10-11T21:27:35Z
+agg_daily,day_start,Date,meta,derived,,UTC date,defined,2026-10-11T21:27:35Z
+agg_daily,project,String,meta,derived,crew.project,Project; '' when unattributed,defined,2026-10-11T21:27:35Z
+agg_daily,workflow,String,meta,derived,crew.workflow,Workflow; '' when unattributed,defined,2026-10-11T21:27:35Z
+agg_daily,agent_kind,LowCardinality(String),meta,derived,,main | subagent | auxiliary | none,defined,2026-10-11T21:27:35Z
+agg_daily,model,LowCardinality(String),meta,derived,gen_ai.request.model,Model; '' when none,defined,2026-10-11T21:27:35Z
+agg_daily,ledger_events,UInt64,meta,derived,,Sum of agg_hourly.ledger_events,defined,2026-10-11T21:27:35Z
+agg_daily,runs_started,UInt64,meta,derived,,Sum of agg_hourly.runs_started,defined,2026-10-11T21:27:35Z
+agg_daily,runs_ended,UInt64,meta,derived,,Sum of agg_hourly.runs_ended,defined,2026-10-11T21:27:35Z
+agg_daily,steps_done,UInt64,meta,derived,,Sum of agg_hourly.steps_done,defined,2026-10-11T21:27:35Z
+agg_daily,gates_requested,UInt64,meta,derived,,Sum of agg_hourly.gates_requested,defined,2026-10-11T21:27:35Z
+agg_daily,gate_wait_seconds,Float64,meta,derived,,Sum of agg_hourly.gate_wait_seconds,defined,2026-10-11T21:27:35Z
+agg_daily,retries,UInt64,meta,derived,,Sum of agg_hourly.retries,defined,2026-10-11T21:27:35Z
+agg_daily,errors,UInt64,meta,derived,,Sum of agg_hourly.errors,defined,2026-10-11T21:27:35Z
+agg_daily,sessions_started,UInt64,meta,derived,,Sum of agg_hourly.sessions_started,defined,2026-10-11T21:27:35Z
+agg_daily,agents_launched,UInt64,meta,derived,,Sum of agg_hourly.agents_launched,defined,2026-10-11T21:27:35Z
+agg_daily,hook_events,UInt64,meta,derived,,Sum of agg_hourly.hook_events,defined,2026-10-11T21:27:35Z
+agg_daily,tool_calls,UInt64,meta,derived,,Sum of agg_hourly.tool_calls,defined,2026-10-11T21:27:35Z
+agg_daily,tool_failures,UInt64,meta,derived,,Sum of agg_hourly.tool_failures,defined,2026-10-11T21:27:35Z
+agg_daily,permission_denials,UInt64,meta,derived,,Sum of agg_hourly.permission_denials,defined,2026-10-11T21:27:35Z
+agg_daily,api_requests,UInt64,meta,derived,,Sum of agg_hourly.api_requests,defined,2026-10-11T21:27:35Z
+agg_daily,api_errors,UInt64,meta,derived,,Sum of agg_hourly.api_errors,defined,2026-10-11T21:27:35Z
+agg_daily,input_tokens,UInt64,meta,derived,gen_ai.usage.input_tokens,Sum of agg_hourly.input_tokens,defined,2026-10-11T21:27:35Z
+agg_daily,output_tokens,UInt64,meta,derived,gen_ai.usage.output_tokens,Sum of agg_hourly.output_tokens,defined,2026-10-11T21:27:35Z
+agg_daily,cache_read_tokens,UInt64,meta,derived,gen_ai.usage.cache_read.input_tokens,Sum of agg_hourly.cache_read_tokens,defined,2026-10-11T21:27:35Z
+agg_daily,cache_creation_tokens,UInt64,meta,derived,gen_ai.usage.cache_write.input_tokens,Sum of agg_hourly.cache_creation_tokens,defined,2026-10-11T21:27:35Z
+agg_daily,cost_usd,Float64,meta,derived,,Sum of agg_hourly.cost_usd,defined,2026-10-11T21:27:35Z
+agg_daily,active_seconds,Float64,meta,derived,,Sum of agg_hourly.active_seconds,defined,2026-10-11T21:27:35Z
+agg_daily,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the day was (re)computed,defined,2026-10-11T21:27:35Z
+pipeline_health,component,LowCardinality(String),meta,derived,,ingest.ledger | ingest.runrecord | ingest.hooks | ingest.transcripts | intake | collector | clickhouse | sealer | detect.tier1-3 | api | ui | pipeline | canary,defined,2026-10-11T21:27:35Z
+pipeline_health,check_name,LowCardinality(String),meta,derived,,lag | heartbeat | queue | disk_free | validation_failures | seal | run | listeners | health | e2e,defined,2026-10-11T21:27:35Z
+pipeline_health,status,LowCardinality(String),meta,derived,,ok | warn | error | unknown,defined,2026-10-11T21:27:35Z
+pipeline_health,value,Nullable(Float64),meta,derived,,The reading (seconds / bytes / rows as unit says),defined,2026-10-11T21:27:35Z
+pipeline_health,unit,LowCardinality(String),meta,derived,,seconds | bytes | rows | count | '',defined,2026-10-11T21:27:35Z
+pipeline_health,detail,String,meta,derived,,Extra meta for the reading as compact JSON,defined,2026-10-11T21:27:35Z
+pipeline_health,observed_at,"DateTime64(3, 'UTC')",meta,derived,,When the component took the reading (for the canary: when it was written),defined,2026-10-11T21:27:35Z
+pipeline_health,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Clock time the reading was stored,defined,2026-10-11T21:27:35Z
+otel_logs,Timestamp,DateTime64(9),meta,otel,,Log record time (exporter column; name unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,TraceId,String,meta,otel,,Trace id when the record carries one (exporter column),unverified,2026-10-11T21:27:35Z
+otel_logs,SpanId,String,meta,otel,,Span id when the record carries one (exporter column),unverified,2026-10-11T21:27:35Z
+otel_logs,SeverityText,LowCardinality(String),meta,otel,,Severity text (exporter column),unverified,2026-10-11T21:27:35Z
+otel_logs,ServiceName,LowCardinality(String),meta,otel,service.name,claude-code or claude-code-desktop for Claude Code (exporter column),unverified,2026-10-11T21:27:35Z
+otel_logs,Body,String,meta,otel,,Log body as received; Claude Code event content travels in attributes (exporter column),unverified,2026-10-11T21:27:35Z
+otel_logs,ResourceAttributes,"Map(LowCardinality(String), String)",meta,otel,,Resource attributes as received (service.version / os.type / os.version / host.arch / wsl.version and crew.* launch keys),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes,"Map(LowCardinality(String), String)",meta,otel,,Record attributes as received minus the content keys deleted when content.otel is off and minus user.email,unverified,2026-10-11T21:27:35Z
+otel_logs,ResourceAttributes['crew.project'],String,meta,otel,crew.project,Set by crewdash claude through OTEL_RESOURCE_ATTRIBUTES,defined,2026-10-11T21:27:35Z
+otel_logs,ResourceAttributes['crew.workflow'],String,meta,otel,crew.workflow,Set by crewdash claude through OTEL_RESOURCE_ATTRIBUTES,defined,2026-10-11T21:27:35Z
+otel_logs,ResourceAttributes['crew.run.id'],String,meta,otel,crew.run.id,Set by crewdash claude --run through OTEL_RESOURCE_ATTRIBUTES,defined,2026-10-11T21:27:35Z
+otel_logs,ResourceAttributes['crew.session.tag'],String,meta,otel,crew.session.tag,Per-session tag set by crewdash claude (also CREW_SESSION_TAG in the session's environment); matches a spool/claims/<tag>.json written by crewdash run open,defined,2026-10-17T21:00:00Z
+otel_logs,ResourceAttributes['crew.source'],String,meta,derived,crew.source,Always 'otel'; set by the collector transform (a client cannot spoof another source),defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['event.name'],String,meta,otel,,Event name (user_prompt / api_request / tool_result / tool_decision / ...),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['event.timestamp'],String,meta,otel,,ISO 8601 event time,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['event.sequence'],String,meta,otel,,Per-process counter; dedup key with session.id,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['session.id'],String,meta,otel,gen_ai.conversation.id,Standard attribute session.id,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt.id'],String,meta,otel,,Links events to one prompt; equals the hook prompt_id,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['user.email_sha256'],String,hash,derived,,SHA-256 hex of the OAuth user.email; the raw user.email is deleted by the collector and never stored,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_use_id'],String,meta,otel,gen_ai.tool.call.id,tool_result / tool_decision tool_use_id,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_name'],String,meta,otel,gen_ai.tool.name,tool_result / tool_decision tool_name,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['decision'],String,meta,otel,,tool_decision decision (DET-18 rejects),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['source'],String,meta,otel,,tool_decision decision source (config / hook / user),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['success'],String,meta,otel,,tool_result success,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['duration_ms'],String,meta,otel,,Duration in milliseconds (tool_result / api_request / subagent_completed),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['model'],String,meta,otel,gen_ai.request.model,Model of api_request / assistant_response / subagent_completed,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['query_source'],String,meta,otel,,main | subagent | auxiliary,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['request_id'],String,meta,otel,,assistant_response request_id,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['agent_type'],String,meta,otel,gen_ai.agent.name,subagent_completed agent_type (subagent_completed carries no agent_id),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['input_tokens'],String,meta,otel,,api_request input tokens as in the API usage block (excludes cache),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['output_tokens'],String,meta,otel,gen_ai.usage.output_tokens,api_request output tokens,unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['cache_read_tokens'],String,meta,otel,gen_ai.usage.cache_read.input_tokens,api_request cache-read tokens,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['cache_creation_tokens'],String,meta,otel,gen_ai.usage.cache_write.input_tokens,api_request cache-write tokens,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['cost_usd'],String,meta,otel,,api_request cost in USD,unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['status_code'],String,meta,otel,,api_error HTTP status code,unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_length'],String,meta,otel,,user_prompt prompt length (recorded by default),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['body_ref'],String,meta,otel,,api_request_body / api_response_body file reference when OTEL_LOG_RAW_API_BODIES=file:<dir> (a path; not content),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt'],String,content,otel,,user_prompt prompt text; switch: content.otel; deleted by the collector when off,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_sha256'],String,hash,derived,,SHA-256 hex of the prompt attribute as received,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_bytes'],String,meta,derived,,Byte length of the prompt attribute (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_text'],String,content,otel,,user_prompt prompt_text (second copy of the prompt); switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_text_sha256'],String,hash,derived,,SHA-256 hex of prompt_text,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['prompt_text_bytes'],String,meta,derived,,Byte length of prompt_text (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['response'],String,content,otel,,assistant_response response text; switch: content.otel; deleted when off (only on assistant_response events),confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['response_sha256'],String,hash,derived,,SHA-256 hex of the assistant response,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['response_bytes'],String,meta,derived,,Byte length of the assistant response (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_parameters'],String,content,otel,,tool_result / tool_decision tool_parameters (Bash commands and MCP / skill names); switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_parameters_sha256'],String,hash,derived,,SHA-256 hex of tool_parameters,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_parameters_bytes'],String,meta,derived,,Byte length of tool_parameters (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_input'],String,content,otel,,tool_result tool_input (paths / URLs / patterns / arguments); switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_input_sha256'],String,hash,derived,,SHA-256 hex of tool_input as received,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['tool_input_bytes'],String,meta,derived,,Byte length of tool_input (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['body'],String,content,otel,,api_request_body / api_response_body raw API body; switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['body_sha256'],String,hash,derived,,SHA-256 hex of the raw API body,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['body_bytes'],String,meta,derived,,Byte length of the raw API body (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['system_prompt'],String,content,otel,,system_prompt event text; switch: content.otel; attribute name unconfirmed so when the switch is off the collector keeps only meta keys on that event whatever the name,unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['system_prompt_sha256'],String,hash,derived,,SHA-256 hex of the system prompt (pending the attribute name),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['system_prompt_bytes'],String,meta,derived,,Byte length of the system prompt (pending the attribute name),unverified,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.conversation.id'],String,meta,derived,gen_ai.conversation.id,Added by the collector transform from session.id,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.request.model'],String,meta,derived,gen_ai.request.model,Added from model,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.tool.name'],String,meta,derived,gen_ai.tool.name,Added from tool_name,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.tool.call.id'],String,meta,derived,gen_ai.tool.call.id,Added from tool_use_id,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.agent.name'],String,meta,derived,gen_ai.agent.name,Added from agent_type,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.usage.input_tokens'],String,meta,derived,gen_ai.usage.input_tokens,Added as input_tokens + cache_read_tokens + cache_creation_tokens,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.usage.output_tokens'],String,meta,derived,gen_ai.usage.output_tokens,Added from output_tokens,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.usage.cache_read.input_tokens'],String,meta,derived,gen_ai.usage.cache_read.input_tokens,Added from cache_read_tokens,defined,2026-10-11T21:27:35Z
+otel_logs,LogAttributes['gen_ai.usage.cache_write.input_tokens'],String,meta,derived,gen_ai.usage.cache_write.input_tokens,Added from cache_creation_tokens,defined,2026-10-11T21:27:35Z
+otel_traces,Timestamp,DateTime64(9),meta,otel,,Span start (exporter column; name unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,TraceId,String,meta,otel,,Trace id; dedup key with SpanId,unverified,2026-10-11T21:27:35Z
+otel_traces,SpanId,String,meta,otel,,Span id,unverified,2026-10-11T21:27:35Z
+otel_traces,ParentSpanId,String,meta,otel,,Parent span id; sub-agent spans nest under the parent's claude_code.tool span,unverified,2026-10-11T21:27:35Z
+otel_traces,SpanName,LowCardinality(String),meta,otel,,claude_code.interaction / llm_request / hook / tool / tool.blocked_on_user / tool.execution,unverified,2026-10-11T21:27:35Z
+otel_traces,Duration,UInt64,meta,otel,,Span duration in nanoseconds (exporter column),unverified,2026-10-11T21:27:35Z
+otel_traces,StatusCode,LowCardinality(String),meta,otel,,Span status (exporter column),unverified,2026-10-11T21:27:35Z
+otel_traces,ServiceName,LowCardinality(String),meta,otel,service.name,Service name (exporter column),unverified,2026-10-11T21:27:35Z
+otel_traces,ResourceAttributes,"Map(LowCardinality(String), String)",meta,otel,,Resource attributes as received,unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes,"Map(LowCardinality(String), String)",meta,otel,,Span attributes as received minus the content keys deleted when content.otel is off and minus user.email,unverified,2026-10-11T21:27:35Z
+otel_traces,Events.Name,Array(LowCardinality(String)),meta,otel,,Span event names (exporter column),unverified,2026-10-11T21:27:35Z
+otel_traces,Events.Attributes,"Array(Map(LowCardinality(String), String))",meta,otel,,Span event attributes; the tool.output event's attributes are content (see the next rows),unverified,2026-10-11T21:27:35Z
+otel_traces,ResourceAttributes['crew.source'],String,meta,derived,crew.source,Always 'otel'; set by the collector transform,defined,2026-10-11T21:27:35Z
+otel_traces,ResourceAttributes['crew.run.id'],String,meta,otel,crew.run.id,Set by crewdash claude --run,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['agent_id'],String,meta,otel,gen_ai.agent.id,Sub-agent id on spans (absent on the main session),confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['parent_agent_id'],String,meta,otel,,Parent agent id on sub-agent spans (lineage step 1: trace),confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['session.id'],String,meta,otel,gen_ai.conversation.id,Standard attribute session.id on spans,unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.system'],String,meta,otel,,Always 'anthropic' (legacy GenAI name kept as received),confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.request.model'],String,meta,otel,gen_ai.request.model,Set by Claude Code on llm_request spans,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.response.id'],String,meta,otel,,Set by Claude Code on llm_request spans,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.tool.call.id'],String,meta,otel,gen_ai.tool.call.id,Set by Claude Code on tool spans,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['tool_name'],String,meta,otel,gen_ai.tool.name,Tool name on tool spans (key unconfirmed),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['input_tokens'],String,meta,otel,,llm_request input tokens (excludes cache),confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['output_tokens'],String,meta,otel,gen_ai.usage.output_tokens,llm_request output tokens,unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['cache_read_tokens'],String,meta,otel,gen_ai.usage.cache_read.input_tokens,llm_request cache-read tokens,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['cache_creation_tokens'],String,meta,otel,gen_ai.usage.cache_write.input_tokens,llm_request cache-write tokens,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['user.email_sha256'],String,hash,derived,,SHA-256 hex of user.email when a span carries it; the raw value is deleted,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['user_prompt'],String,content,otel,,claude_code.interaction prompt text; switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['user_prompt_sha256'],String,hash,derived,,SHA-256 hex of user_prompt,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['user_prompt_bytes'],String,meta,derived,,Byte length of user_prompt (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['tool_input'],String,content,otel,,claude_code.tool tool_input under detailed beta tracing; switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['tool_input_sha256'],String,hash,derived,,SHA-256 hex of the span tool_input,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['tool_input_bytes'],String,meta,derived,,Byte length of the span tool_input (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['file_path'],String,content,otel,,claude_code.tool input-derived file_path (an argument) with OTEL_LOG_TOOL_DETAILS; switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['file_path_sha256'],String,hash,derived,,SHA-256 hex of file_path,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['file_path_bytes'],String,meta,derived,,Byte length of file_path (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['new_context'],String,content,otel,,Detailed beta tracing new_context (new user messages / tool results / reminders); switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['new_context_sha256'],String,hash,derived,,SHA-256 hex of new_context,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['new_context_bytes'],String,meta,derived,,Byte length of new_context (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['response.model_output'],String,content,otel,,llm_request model output under detailed beta tracing; switch: content.otel; deleted when off,confirmed,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['response.model_output_sha256'],String,hash,derived,,SHA-256 hex of response.model_output,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['response.model_output_bytes'],String,meta,derived,,Byte length of response.model_output (OTTL Len; byte semantics unverified),unverified,2026-10-11T21:27:35Z
+otel_traces,Events.Attributes['tool.output'],String,content,otel,,Attributes of the claude_code.tool span's tool.output event (raw tool output); switch: content.otel; when off the collector clears every attribute of that event whatever its keys,unverified,2026-10-11T21:27:35Z
+otel_traces,Events.Attributes['tool.output_sha256'],String,hash,derived,,SHA-256 hex of the tool output (pending the event's attribute keys),unverified,2026-10-11T21:27:35Z
+otel_traces,Events.Attributes['tool.output_bytes'],String,meta,derived,,Byte length of the tool output (pending the event's attribute keys),unverified,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.conversation.id'],String,meta,derived,gen_ai.conversation.id,Added from session.id,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.agent.id'],String,meta,derived,gen_ai.agent.id,Added from agent_id,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.tool.name'],String,meta,derived,gen_ai.tool.name,Added from tool_name,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.usage.input_tokens'],String,meta,derived,gen_ai.usage.input_tokens,Added as input_tokens + cache_read_tokens + cache_creation_tokens,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.usage.output_tokens'],String,meta,derived,gen_ai.usage.output_tokens,Added from output_tokens,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.usage.cache_read.input_tokens'],String,meta,derived,gen_ai.usage.cache_read.input_tokens,Added from cache_read_tokens,defined,2026-10-11T21:27:35Z
+otel_traces,SpanAttributes['gen_ai.usage.cache_write.input_tokens'],String,meta,derived,gen_ai.usage.cache_write.input_tokens,Added from cache_creation_tokens,defined,2026-10-11T21:27:35Z
+otel_metrics_sum,MetricName,LowCardinality(String),meta,otel,,claude_code.session.count / token.usage / cost.usage / active_time.total / lines_of_code.count / ...,unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,TimeUnix,DateTime64(9),meta,otel,,Data point time (exporter column),unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,StartTimeUnix,DateTime64(9),meta,otel,,Data point start time (exporter column),unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,Value,Float64,meta,otel,,Data point value (exporter column),unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,ServiceName,LowCardinality(String),meta,otel,service.name,Service name (exporter column),unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,ResourceAttributes,"Map(LowCardinality(String), String)",meta,otel,,Resource attributes as received,unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes,"Map(LowCardinality(String), String)",meta,otel,,Data point attributes as received minus user.email,unverified,2026-10-11T21:27:35Z
+otel_metrics_sum,ResourceAttributes['crew.source'],String,meta,derived,crew.source,Always 'otel'; set by the collector transform,defined,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['session.id'],String,meta,otel,gen_ai.conversation.id,Standard attribute session.id,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['model'],String,meta,otel,gen_ai.request.model,token.usage / cost.usage model,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['type'],String,meta,otel,,token.usage input | output | cacheRead | cacheCreation; active_time.total user | cli,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['query_source'],String,meta,otel,,main | subagent | auxiliary,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['agent.name'],String,meta,otel,gen_ai.agent.name,cost.usage agent.name,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['speed'],String,meta,otel,,cost.usage speed (fast | normal),confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['effort'],String,meta,otel,,cost.usage effort,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['start_type'],String,meta,otel,,session.count start_type,confirmed,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['user.email_sha256'],String,hash,derived,,SHA-256 hex of user.email; the raw value is deleted,defined,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['gen_ai.conversation.id'],String,meta,derived,gen_ai.conversation.id,Added from session.id,defined,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['gen_ai.request.model'],String,meta,derived,gen_ai.request.model,Added from model,defined,2026-10-11T21:27:35Z
+otel_metrics_sum,Attributes['gen_ai.agent.name'],String,meta,derived,gen_ai.agent.name,Added from agent.name,defined,2026-10-11T21:27:35Z
+agg_tool_daily,day_start,Date,meta,derived,,UTC date,defined,2026-10-11T23:56:40Z
+agg_tool_daily,project,String,meta,derived,crew.project,Project; '' when unattributed,defined,2026-10-11T23:56:40Z
+agg_tool_daily,workflow,String,meta,derived,crew.workflow,Workflow; '' when unattributed,defined,2026-10-11T23:56:40Z
+agg_tool_daily,tool_name,LowCardinality(String),meta,derived,gen_ai.tool.name,"Tool name (Agent, Read, mcp__..., and so on)",defined,2026-10-11T23:56:40Z
+agg_tool_daily,tool_calls,UInt64,meta,derived,,PreToolUse count for the day,defined,2026-10-11T23:56:40Z
+agg_tool_daily,tool_failures,UInt64,meta,derived,,PostToolUseFailure count for the day,defined,2026-10-11T23:56:40Z
+agg_tool_daily,ingested_at,"DateTime64(3, 'UTC')",meta,derived,,Rollup write time,defined,2026-10-11T23:56:40Z
+otel_logs,LogAttributes['plugin.name'],String,meta,otel,,Owning plugin name; non-Anthropic names redacted to third-party unless OTEL_LOG_TOOL_DETAILS=1,confirmed,2026-10-11T23:56:40Z
+otel_logs,LogAttributes['plugin_id_hash'],String,hash,otel,,Hash of the plugin id,confirmed,2026-10-11T23:56:40Z
+otel_logs,LogAttributes['is_plugin'],String,meta,otel,,Whether an MCP server is plugin-provided,confirmed,2026-10-11T23:56:40Z

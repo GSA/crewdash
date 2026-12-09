@@ -1,0 +1,41 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-09
+title: Telemetry or detector gap
+description: >-
+  Hook events without OTel events (or the reverse) for 5 minutes, one finding
+  per session and silent source counting the silences; a session active in
+  the last hour with neither hooks nor telemetry (started without crewdash
+  claude; low); a detector tier that has not written a run row in twice its
+  schedule (info, one per tier, not while the ingest heartbeat paused too).
+  A running ledger's silence is DET-13's.
+status: active
+python: crewdash.detect.tier1:det09_telemetry_gap
+tier: 1
+severity: medium
+inputs:
+  - hook_events.session_id
+  - hook_events.ts_parsed
+  - otel_logs.Timestamp
+  - otel_logs.LogAttributes['session.id']
+  - runs_index.status
+  - runs_index.last_event_at
+  - pipeline_health.component
+  - pipeline_health.check_name
+  - pipeline_health.observed_at
+schedule:
+  kind: batch
+params:
+  source_gap_seconds: 300
+  detector_schedule_multiplier: 2
+  dark_session_seconds: 3600
+  tier1_heartbeat_seconds: 60
+  tier2_heartbeat_seconds: 300
+  tier3_heartbeat_seconds: 60
+fixture:
+  positive: det09_positive
+  negative: det09_negative
+budget:
+  route: push_capped
+refs:
+  - "[28] AU-5"

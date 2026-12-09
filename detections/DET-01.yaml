@@ -1,0 +1,39 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-01
+title: Parallel network requests in a policy-bound run
+description: >-
+  Interval overlap of two network operations in one run: request spans,
+  WebSearch or WebFetch tool spans, and network Bash calls. Classifying a Bash
+  call as network needs an intake flag that fields.csv does not have yet.
+status: active
+python: crewdash.detect.tier1:det01_parallel_network
+tier: 1
+severity: low
+inputs:
+  - hook_events.session_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.tool_use_id
+  - hook_events.ts_parsed
+  - hook_events.duration_ms
+  - sessions.session_id
+  - sessions.run_key
+  - otel_traces.SpanName
+  - otel_traces.Timestamp
+  - otel_traces.Duration
+  - otel_traces.SpanAttributes['session.id']
+  - otel_traces.SpanAttributes['tool_name']
+schedule:
+  kind: batch
+params:
+  network_tools: ["WebSearch", "WebFetch"]
+  min_overlap_seconds: 1
+  require_attributed_run: true
+fixture:
+  positive: det01_positive
+  negative: det01_negative
+budget:
+  route: digest
+refs:
+  - "api_request.md"
