@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# crew-dash local-only files
+.venv/
+.wheels/
+config/crewdash.local.yaml
+docker/.env
+.claude/settings.local.json
+.DS_Store

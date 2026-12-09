@@ -1,0 +1,38 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-08
+title: Tool-definition drift
+description: >-
+  First-seen MCP server, plugin, or hook for a workflow (scope: first-seen
+  extensions only): tool-description hash drift is not observable from the
+  confirmed signals, so the rule watches hook_registered, plugin_loaded, and
+  mcp_server_connection events and first-seen hook_events.mcp_server values.
+status: active
+python: crewdash.detect.tier1:det08_first_seen_extension
+tier: 1
+severity: medium
+inputs:
+  - hook_events.session_id
+  - hook_events.mcp_server
+  - hook_events.tool_name
+  - otel_logs.Timestamp
+  - otel_logs.LogAttributes['event.name']
+  - otel_logs.LogAttributes['session.id']
+  - otel_logs.LogAttributes['plugin.name']
+  - otel_logs.LogAttributes['plugin_id_hash']
+  - otel_logs.LogAttributes['is_plugin']
+schedule:
+  kind: batch
+params:
+  first_seen_lookback_days: 30
+  min_baseline_sessions: 1
+  volatile_attribute_keys: ["event.name", "event.timestamp", "event.sequence", "session.id", "prompt.id", "duration_ms", "user.email_sha256", "status", "error", "success"]
+fixture:
+  positive: det08_positive
+  negative: det08_negative
+budget:
+  route: push_capped
+refs:
+  - "[26]"
+  - "[27] §5.2"
+  - "[25] ASI04"

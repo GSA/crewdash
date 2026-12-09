@@ -1,0 +1,1185 @@
+openapi: 3.1.0
+info:
+  title: crew-dash machine API
+  version: 1.0.0
+  description: >-
+    Local machine API served by the api container (crewdash-svc api, package
+    crewdash.serve) on 127.0.0.1 at the API port (default 8502). The dashboard's
+    Streamlit pages read through the same crewdash.queries module; the host
+    notifier (crewdash notify) follows GET /v1/stream. Every read runs
+    parameterized SQL as the read-only database user crewdash_reader. The only
+    write is POST /v1/detections/{finding_uid}/ack, which inserts into the
+    detections table as the database user crewdash_ack (SELECT and INSERT on
+    detections only). Requests whose Host header is not in Settings.allowed_hosts
+    (with the API port) get 400. Every response carries a strict
+    Content-Security-Policy (default-src 'none'; frame-ancestors 'none') and no
+    CORS headers. Every component property names the fields.csv column it comes
+    from (x-crewdash-field, as table.column, with x-crewdash-path for a JSON path
+    inside that column) or says how it is derived (x-crewdash-derived).
+    x-crewdash-query names the contracts/interfaces.py Queries or AckWriter method
+    behind an operation; x-crewdash-graph names the Graphs method.
+servers:
+  - url: http://127.0.0.1:8502
+    description: Default; the port follows crewdash.yaml ports.api.
+x-crewdash:
+  read_db_user: crewdash_reader
+  write:
+    operationId: acknowledgeDetection
+    table: detections
+    db_user: crewdash_ack
+  host_allowlist_setting: allowed_hosts
+  content_security_policy: "default-src 'none'; frame-ancestors 'none'"
+tags:
+  - name: overview
+  - name: workflows
+  - name: runs
+  - name: sessions
+  - name: detections
+  - name: health
+  - name: stream
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: API liveness (used by the Compose healthcheck)
+      x-crewdash-derived: served by crewdash.serve itself without a query
+      responses:
+        "200":
+          description: The API is up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /v1/overview:
+    get:
+      operationId: getOverview
+      tags: [overview]
+      summary: What is running now and today's totals
+      x-crewdash-query: overview
+      responses:
+        "200":
+          description: Overview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Overview" }
+  /v1/stats:
+    get:
+      operationId: getStats
+      tags: [overview]
+      summary: Cross-workflow statistics over a window
+      x-crewdash-query: stats
+      parameters:
+        - { $ref: "#/components/parameters/since" }
+        - { $ref: "#/components/parameters/until" }
+      responses:
+        "200":
+          description: Statistics.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/workflows:
+    get:
+      operationId: listWorkflows
+      tags: [workflows]
+      summary: Every workflow seen, per project
+      x-crewdash-query: workflows
+      responses:
+        "200":
+          description: Workflows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkflowSummary" }
+  /v1/workflows/{workflow_key}:
+    get:
+      operationId: getWorkflow
+      tags: [workflows]
+      summary: One workflow with its recent runs and trend across runs
+      x-crewdash-query: workflow
+      parameters:
+        - { $ref: "#/components/parameters/workflow_key" }
+      responses:
+        "200":
+          description: Workflow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs:
+    get:
+      operationId: listRuns
+      tags: [runs]
+      summary: Runs, newest first
+      x-crewdash-query: runs
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+        - { name: workflow, in: query, schema: { type: string } }
+        - name: status
+          in: query
+          schema: { enum: [running, complete, blocked, failed, abandoned] }
+        - { $ref: "#/components/parameters/since" }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses:
+        "200":
+          description: Runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RunSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/runs/{run_key}:
+    get:
+      operationId: getRun
+      tags: [runs]
+      summary: One run
+      x-crewdash-query: run
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+      responses:
+        "200":
+          description: Run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/run.json:
+    get:
+      operationId: getRunDocument
+      tags: [runs]
+      summary: The run.json-compatible document of a run
+      description: >-
+        The newest run_records snapshot as stored; when a run has no run.json,
+        a document built from its ledger lines that validates against
+        contracts/upstream/run.schema.json. The per-run static dashboards can
+        load it unchanged.
+      x-crewdash-query: run_document
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+      responses:
+        "200":
+          description: run.json document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunDocument" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/events:
+    get:
+      operationId: listRunEvents
+      tags: [runs]
+      summary: A run's ledger lines in line order, valid or not
+      x-crewdash-query: run_events
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+        - name: after
+          in: query
+          description: Return lines after this line number.
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 5000, default: 500 }
+      responses:
+        "200":
+          description: Ledger lines.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LedgerEvent" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/steps:
+    get:
+      operationId: listRunSteps
+      tags: [runs]
+      summary: Declared and observed steps of a run, in order
+      x-crewdash-query: steps
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+      responses:
+        "200":
+          description: Steps.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/StepRow" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/steps/{step_id}/timeline:
+    get:
+      operationId: getStepTimeline
+      tags: [runs]
+      summary: A step's agent and tool timeline
+      x-crewdash-query: step_timeline
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+        - { $ref: "#/components/parameters/step_id" }
+      responses:
+        "200":
+          description: Timeline.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepTimeline" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/efficiency:
+    get:
+      operationId: getRunEfficiency
+      tags: [runs]
+      summary: Run-efficiency figures
+      x-crewdash-query: efficiency
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+      responses:
+        "200":
+          description: Efficiency.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Efficiency" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/sessions:
+    get:
+      operationId: listRunSessions
+      tags: [runs, sessions]
+      summary: Sessions attributed to a run
+      x-crewdash-query: run_sessions
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+      responses:
+        "200":
+          description: Sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SessionSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/graphs/{kind}.json:
+    get:
+      operationId: getRunGraph
+      tags: [runs]
+      summary: The declared or observed graph model of a run
+      x-crewdash-query: steps
+      x-crewdash-graph: declared_graph | observed_graph
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+        - { $ref: "#/components/parameters/run_graph_kind" }
+      responses:
+        "200":
+          description: Graph model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphModel" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/runs/{run_key}/graphs/{kind}.mmd:
+    get:
+      operationId: getRunGraphMermaid
+      tags: [runs]
+      summary: Mermaid source of the declared or observed graph
+      x-crewdash-query: steps
+      x-crewdash-graph: render_mermaid
+      parameters:
+        - { $ref: "#/components/parameters/run_key" }
+        - { $ref: "#/components/parameters/run_graph_kind" }
+      responses:
+        "200": { $ref: "#/components/responses/Mermaid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/sessions:
+    get:
+      operationId: listSessions
+      tags: [sessions]
+      summary: Sessions, most recently active first
+      x-crewdash-query: sessions
+      parameters:
+        - name: state
+          in: query
+          schema: { enum: [active, idle, ended] }
+        - name: run_key
+          in: query
+          schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+        - name: attributed
+          in: query
+          schema: { type: boolean }
+        - { $ref: "#/components/parameters/since" }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses:
+        "200":
+          description: Sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SessionSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/sessions/{session_id}:
+    get:
+      operationId: getSession
+      tags: [sessions]
+      summary: One session
+      x-crewdash-query: session
+      parameters:
+        - { $ref: "#/components/parameters/session_id" }
+      responses:
+        "200":
+          description: Session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/sessions/{session_id}/agents:
+    get:
+      operationId: listSessionAgents
+      tags: [sessions]
+      summary: The strongest lineage link of every sub-agent in a session
+      x-crewdash-query: agent_links
+      parameters:
+        - { $ref: "#/components/parameters/session_id" }
+      responses:
+        "200":
+          description: Agent links.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentLink" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/sessions/{session_id}/tools:
+    get:
+      operationId: listSessionTools
+      tags: [sessions]
+      summary: A session's tool calls in start order
+      x-crewdash-query: tool_calls
+      parameters:
+        - { $ref: "#/components/parameters/session_id" }
+        - { name: agent_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Tool calls.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ToolCall" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/sessions/{session_id}/graphs/tree.json:
+    get:
+      operationId: getSessionTreeGraph
+      tags: [sessions]
+      summary: The session agent tree graph model
+      x-crewdash-query: agent_links
+      x-crewdash-graph: session_tree
+      parameters:
+        - { $ref: "#/components/parameters/session_id" }
+      responses:
+        "200":
+          description: Graph model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphModel" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/sessions/{session_id}/graphs/tree.mmd:
+    get:
+      operationId: getSessionTreeMermaid
+      tags: [sessions]
+      summary: Mermaid source of the session agent tree
+      x-crewdash-query: agent_links
+      x-crewdash-graph: render_mermaid
+      parameters:
+        - { $ref: "#/components/parameters/session_id" }
+      responses:
+        "200": { $ref: "#/components/responses/Mermaid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/detections:
+    get:
+      operationId: listDetections
+      tags: [detections]
+      summary: Detections, newest first
+      x-crewdash-query: detections
+      parameters:
+        - name: severity
+          in: query
+          schema: { enum: [info, low, medium, high] }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: analytic_uid
+          in: query
+          schema: { type: string, pattern: "^DET-\\d{2}$" }
+        - name: acknowledged
+          in: query
+          schema: { type: boolean }
+        - name: run_key
+          in: query
+          schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+        - { name: session_id, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/since" }
+        - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+      responses:
+        "200":
+          description: Detections.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Detection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/detections/summary:
+    get:
+      operationId: summarizeDetections
+      tags: [detections]
+      summary: Counts by severity and rule over every matching detection
+      description: The same filters as the list without severity, limit, and offset; the counts cover every matching row, so a dashboard's severity chips are right past the list's page.
+      x-crewdash-query: detection_summary
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: analytic_uid
+          in: query
+          schema: { type: string, pattern: "^DET-\\d{2}$" }
+        - name: acknowledged
+          in: query
+          schema: { type: boolean }
+        - name: run_key
+          in: query
+          schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+        - { name: session_id, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/since" }
+      responses:
+        "200":
+          description: Detection counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DetectionSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/detections/{finding_uid}:
+    get:
+      operationId: getDetection
+      tags: [detections]
+      summary: One detection
+      x-crewdash-query: detection
+      parameters:
+        - { $ref: "#/components/parameters/finding_uid" }
+      responses:
+        "200":
+          description: Detection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Detection" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/detections/{finding_uid}/ack:
+    post:
+      operationId: acknowledgeDetection
+      tags: [detections]
+      summary: Acknowledge a detection (the API's only write)
+      description: >-
+        Inserts a new version of the finding's detections row with acknowledged
+        = 1, acknowledged_at = now, and acknowledged_by, running as the database
+        user crewdash_ack, which holds SELECT and INSERT on detections and
+        nothing else; ReplacingMergeTree(ingested_at) keeps the newest version.
+        Idempotent: acknowledging an acknowledged finding returns it unchanged.
+        The request must carry the X-Requested-By header, which forces a CORS
+        preflight that the API never answers, so no other web origin can
+        acknowledge.
+      x-crewdash-query: acknowledge_detection
+      x-crewdash-write:
+        table: detections
+        db_user: crewdash_ack
+        privileges: [SELECT, INSERT]
+      parameters:
+        - { $ref: "#/components/parameters/finding_uid" }
+        - name: X-Requested-By
+          in: header
+          required: true
+          schema: { const: crewdash }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AckRequest" }
+      responses:
+        "200":
+          description: The acknowledged detection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Detection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/catalog:
+    get:
+      operationId: listCatalog
+      tags: [detections]
+      summary: The loaded detection rules
+      x-crewdash-query: catalog
+      responses:
+        "200":
+          description: Rules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CatalogRule" }
+  /v1/health/pipeline:
+    get:
+      operationId: getPipelineHealth
+      tags: [health]
+      summary: Pipeline health with canary lag
+      x-crewdash-query: pipeline_health
+      responses:
+        "200":
+          description: Pipeline health.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PipelineHealth" }
+  /v1/health/graphs/services.json:
+    get:
+      operationId: getServicesGraph
+      tags: [health]
+      summary: The Compose services graph model
+      x-crewdash-query: pipeline_health
+      x-crewdash-graph: services_graph
+      responses:
+        "200":
+          description: Graph model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphModel" }
+  /v1/health/graphs/services.mmd:
+    get:
+      operationId: getServicesGraphMermaid
+      tags: [health]
+      summary: Mermaid source of the services graph
+      x-crewdash-query: pipeline_health
+      x-crewdash-graph: render_mermaid
+      responses:
+        "200": { $ref: "#/components/responses/Mermaid" }
+  /v1/stream:
+    get:
+      operationId: streamEvents
+      tags: [stream]
+      summary: Server-sent events with Last-Event-ID resume
+      description: >-
+        A text/event-stream fed from an ingested_at cursor. Each message has
+        "id" (the StreamEvent id, a cursor of the form <ingested_at epoch
+        milliseconds>-<sequence>), "event" (the StreamEvent type), and "data"
+        (one StreamEvent as JSON). A client that reconnects with Last-Event-ID
+        (or the last_event_id query parameter) receives every event after that
+        cursor. Keep-alive comments follow FastAPI's server-sent-event default
+        (15 s; unverified). crewdash notify raises a desktop
+        notification only for detection events whose push_decision is push.
+      x-crewdash-query: stream_events
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string, pattern: "^\\d{13}-\\d+$" }
+        - name: last_event_id
+          in: query
+          required: false
+          description: Same as the Last-Event-ID header, for clients that cannot set it.
+          schema: { type: string, pattern: "^\\d{13}-\\d+$" }
+        - name: types
+          in: query
+          required: false
+          description: Comma-separated StreamEvent types to receive; all when absent.
+          schema: { type: string, pattern: "^(detection|run|session|health|canary)(,(detection|run|session|health|canary))*$" }
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              x-crewdash-event-schema: "#/components/schemas/StreamEvent"
+        "400": { $ref: "#/components/responses/BadRequest" }
+components:
+  parameters:
+    run_key:
+      name: run_key
+      in: path
+      required: true
+      description: interfaces.derive_run_key(project, workflow, run_id).
+      schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+    workflow_key:
+      name: workflow_key
+      in: path
+      required: true
+      description: interfaces.derive_workflow_key(project, workflow).
+      schema: { type: string, pattern: "^[0-9a-f]{16}$" }
+    session_id:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,128}$" }
+    step_id:
+      name: step_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^(?:run|step-\\d{2,})$" }
+    finding_uid:
+      name: finding_uid
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+    run_graph_kind:
+      name: kind
+      in: path
+      required: true
+      schema: { enum: [declared, observed] }
+    since:
+      name: since
+      in: query
+      required: false
+      schema: { type: string, format: date-time }
+    until:
+      name: until
+      in: query
+      required: false
+      schema: { type: string, format: date-time }
+    limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+  responses:
+    BadRequest:
+      description: Invalid parameter or Host header.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: Missing X-Requested-By header.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: No such resource.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Mermaid:
+      description: >-
+        Mermaid flowchart source built from the graph model; every label passes
+        through the one escaping function, and no init, click, classDef, or
+        style directive is emitted from data. Served with Content-Disposition
+        attachment.
+      content:
+        text/plain:
+          schema: { type: string }
+  schemas:
+    RunDocument:
+      $ref: "./upstream/run.schema.json"
+      x-crewdash-field: run_records.document
+    GraphModel:
+      $ref: "./graph.schema.json"
+      x-crewdash-derived: graph model built by crewdash.graphs from query results
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, time]
+      properties:
+        status: { const: ok, x-crewdash-derived: constant while the API answers }
+        version: { type: string, x-crewdash-derived: app image version label }
+        time: { type: string, format: date-time, x-crewdash-derived: server clock }
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail]
+      properties:
+        type: { type: string, x-crewdash-derived: "problem type URI (about:blank)" }
+        title: { type: string, x-crewdash-derived: short error title }
+        status: { type: integer, x-crewdash-derived: HTTP status }
+        detail: { type: string, x-crewdash-derived: error detail without data values }
+    Totals:
+      type: object
+      additionalProperties: false
+      required: [runs_started, runs_ended, steps_done, sessions_started, agents_launched, tool_calls, tool_failures, permission_denials, api_requests, api_errors, errors, retries, gates_requested, gate_wait_seconds, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, active_seconds]
+      properties:
+        runs_started: { type: integer, x-crewdash-field: agg_hourly.runs_started }
+        runs_ended: { type: integer, x-crewdash-field: agg_hourly.runs_ended }
+        steps_done: { type: integer, x-crewdash-field: agg_hourly.steps_done }
+        sessions_started: { type: integer, x-crewdash-field: agg_hourly.sessions_started }
+        agents_launched: { type: integer, x-crewdash-field: agg_hourly.agents_launched }
+        tool_calls: { type: integer, x-crewdash-field: agg_hourly.tool_calls }
+        tool_failures: { type: integer, x-crewdash-field: agg_hourly.tool_failures }
+        permission_denials: { type: integer, x-crewdash-field: agg_hourly.permission_denials }
+        api_requests: { type: integer, x-crewdash-field: agg_hourly.api_requests }
+        api_errors: { type: integer, x-crewdash-field: agg_hourly.api_errors }
+        errors: { type: integer, x-crewdash-field: agg_hourly.errors }
+        retries: { type: integer, x-crewdash-field: agg_hourly.retries }
+        gates_requested: { type: integer, x-crewdash-field: agg_hourly.gates_requested }
+        gate_wait_seconds: { type: number, x-crewdash-field: agg_hourly.gate_wait_seconds }
+        input_tokens: { type: integer, x-crewdash-field: agg_hourly.input_tokens }
+        output_tokens: { type: integer, x-crewdash-field: agg_hourly.output_tokens }
+        cache_read_tokens: { type: integer, x-crewdash-field: agg_hourly.cache_read_tokens }
+        cache_creation_tokens: { type: integer, x-crewdash-field: agg_hourly.cache_creation_tokens }
+        cost_usd: { type: number, x-crewdash-field: agg_hourly.cost_usd }
+        active_seconds: { type: number, x-crewdash-field: agg_hourly.active_seconds }
+    GroupTotals:
+      allOf:
+        - $ref: "#/components/schemas/Totals"
+        - type: object
+          required: [group]
+          properties:
+            group: { type: string, x-crewdash-derived: "the group value: agg_hourly.model, agg_hourly.agent_kind, or agg_hourly.workflow" }
+    Overview:
+      type: object
+      additionalProperties: false
+      required: [generated_at, running_runs, active_sessions, active_session_count, active_agent_count, today]
+      properties:
+        generated_at: { type: string, format: date-time, x-crewdash-derived: server clock }
+        running_runs:
+          type: array
+          items: { $ref: "#/components/schemas/RunSummary" }
+        active_sessions:
+          type: array
+          items: { $ref: "#/components/schemas/SessionSummary" }
+        active_session_count: { type: integer, x-crewdash-derived: count of sessions with state active }
+        active_agent_count: { type: integer, x-crewdash-derived: sum of sessions.agents_open over active sessions }
+        today: { $ref: "#/components/schemas/Totals" }
+    Stats:
+      type: object
+      additionalProperties: false
+      required: [since, until, totals, by_model, by_agent_kind, by_workflow, run_p50_seconds, run_p95_seconds, step_p50_seconds, step_p95_seconds, agents_cap_sum]
+      properties:
+        since: { type: string, format: date-time, x-crewdash-derived: window start (default 30 days back) }
+        until: { type: string, format: date-time, x-crewdash-derived: window end (default now) }
+        totals: { $ref: "#/components/schemas/Totals" }
+        by_model:
+          type: array
+          items: { $ref: "#/components/schemas/GroupTotals" }
+        by_agent_kind:
+          type: array
+          items: { $ref: "#/components/schemas/GroupTotals" }
+        by_workflow:
+          type: array
+          items: { $ref: "#/components/schemas/GroupTotals" }
+        run_p50_seconds: { type: [number, "null"], x-crewdash-derived: median of runs_index ended_parsed - started_parsed in the window }
+        run_p95_seconds: { type: [number, "null"], x-crewdash-derived: p95 of run durations in the window }
+        step_p50_seconds: { type: [number, "null"], x-crewdash-derived: median of step_start-to-step_end durations from ledger_events }
+        step_p95_seconds: { type: [number, "null"], x-crewdash-derived: p95 of step durations }
+        agents_cap_sum: { type: integer, x-crewdash-field: runs_index.agents_cap }
+    WorkflowSummary:
+      type: object
+      additionalProperties: false
+      required: [workflow_key, project, workflow, workflow_title, category, runs, runs_running, last_run_key, last_run_status, last_started]
+      properties:
+        workflow_key: { type: string, x-crewdash-field: runs_index.workflow_key }
+        project: { type: string, x-crewdash-field: runs_index.project }
+        workflow: { type: string, x-crewdash-field: runs_index.workflow }
+        workflow_title: { type: string, x-crewdash-field: runs_index.workflow_title }
+        category: { type: string, x-crewdash-field: runs_index.category }
+        runs: { type: integer, x-crewdash-derived: count of runs_index rows of the workflow }
+        runs_running: { type: integer, x-crewdash-derived: count of runs_index rows with status running }
+        last_run_key: { type: string, x-crewdash-field: runs_index.run_key }
+        last_run_status: { type: string, x-crewdash-field: runs_index.status }
+        last_started: { type: string, x-crewdash-field: runs_index.started }
+    WorkflowDetail:
+      allOf:
+        - $ref: "#/components/schemas/WorkflowSummary"
+        - type: object
+          required: [recent_runs, trend]
+          properties:
+            recent_runs:
+              type: array
+              items: { $ref: "#/components/schemas/RunSummary" }
+            trend:
+              type: array
+              items: { $ref: "#/components/schemas/TrendPoint" }
+    TrendPoint:
+      type: object
+      additionalProperties: false
+      required: [run_key, run_id, started, status, duration_seconds, steps_done, retries, errors, agents_launched, input_tokens, output_tokens, cost_usd]
+      properties:
+        run_key: { type: string, x-crewdash-field: runs_index.run_key }
+        run_id: { type: string, x-crewdash-field: runs_index.run_id }
+        started: { type: string, x-crewdash-field: runs_index.started }
+        status: { type: string, x-crewdash-field: runs_index.status }
+        duration_seconds: { type: [number, "null"], x-crewdash-derived: runs_index ended_parsed - started_parsed }
+        steps_done: { type: integer, x-crewdash-field: runs_index.steps_done }
+        retries: { type: integer, x-crewdash-field: runs_index.retries }
+        errors: { type: integer, x-crewdash-field: runs_index.errors }
+        agents_launched: { type: integer, x-crewdash-field: runs_index.agents_launched }
+        input_tokens: { type: integer, x-crewdash-field: runs_index.input_tokens }
+        output_tokens: { type: integer, x-crewdash-field: runs_index.output_tokens }
+        cost_usd: { type: number, x-crewdash-field: runs_index.cost_usd }
+    RunSummary:
+      type: object
+      additionalProperties: false
+      required: [run_key, workflow_key, project, workflow, run_id, run_number, workflow_file, workflow_title, category, status, started, ended, duration_seconds, steps_declared, steps_done, steps_total, agents_launched, agents_cap, retries, errors, gates_requested, gate_wait_seconds, events_total, events_invalid, sessions_attributed, input_tokens, output_tokens, cost_usd, last_event_at, has_run_record]
+      properties:
+        run_key: { type: string, x-crewdash-field: runs_index.run_key }
+        workflow_key: { type: string, x-crewdash-field: runs_index.workflow_key }
+        project: { type: string, x-crewdash-field: runs_index.project }
+        workflow: { type: string, x-crewdash-field: runs_index.workflow }
+        run_id: { type: string, x-crewdash-field: runs_index.run_id }
+        run_number: { type: [integer, "null"], x-crewdash-field: runs_index.run_number }
+        workflow_file: { type: string, x-crewdash-field: runs_index.workflow_file }
+        workflow_title: { type: string, x-crewdash-field: runs_index.workflow_title }
+        category: { type: string, x-crewdash-field: runs_index.category }
+        status: { type: string, x-crewdash-field: runs_index.status }
+        started: { type: string, x-crewdash-field: runs_index.started }
+        ended: { type: [string, "null"], x-crewdash-field: runs_index.ended }
+        duration_seconds: { type: [number, "null"], x-crewdash-derived: runs_index ended_parsed (or now while running) - started_parsed }
+        steps_declared: { type: [integer, "null"], x-crewdash-field: runs_index.steps_declared }
+        steps_done: { type: integer, x-crewdash-field: runs_index.steps_done }
+        steps_total: { type: integer, x-crewdash-field: runs_index.steps_total }
+        agents_launched: { type: integer, x-crewdash-field: runs_index.agents_launched }
+        agents_cap: { type: [integer, "null"], x-crewdash-field: runs_index.agents_cap }
+        retries: { type: integer, x-crewdash-field: runs_index.retries }
+        errors: { type: integer, x-crewdash-field: runs_index.errors }
+        gates_requested: { type: integer, x-crewdash-field: runs_index.gates_requested }
+        gate_wait_seconds: { type: number, x-crewdash-field: runs_index.gate_wait_seconds }
+        events_total: { type: integer, x-crewdash-field: runs_index.events_total }
+        events_invalid: { type: integer, x-crewdash-field: runs_index.events_invalid }
+        sessions_attributed: { type: integer, x-crewdash-field: runs_index.sessions_attributed }
+        input_tokens: { type: integer, x-crewdash-field: runs_index.input_tokens }
+        output_tokens: { type: integer, x-crewdash-field: runs_index.output_tokens }
+        cost_usd: { type: number, x-crewdash-field: runs_index.cost_usd }
+        last_event_at: { type: [string, "null"], x-crewdash-field: runs_index.last_event_at }
+        has_run_record: { type: boolean, x-crewdash-field: runs_index.has_run_record }
+    LedgerEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, line_no, ts, level, step, event, message, detail, node, valid, invalid_reasons, ts_out_of_order, ingested_at]
+      properties:
+        event_id: { type: string, x-crewdash-field: ledger_events.event_id }
+        line_no: { type: integer, x-crewdash-field: ledger_events.line_no }
+        ts: { type: string, x-crewdash-field: ledger_events.ts }
+        level: { type: string, x-crewdash-field: ledger_events.level }
+        step: { type: string, x-crewdash-field: ledger_events.step }
+        event: { type: string, x-crewdash-field: ledger_events.event }
+        message: { type: string, x-crewdash-field: ledger_events.message }
+        detail: { type: [object, "null"], x-crewdash-field: ledger_events.detail }
+        node: { type: string, x-crewdash-field: ledger_events.node }
+        valid: { type: boolean, x-crewdash-field: ledger_events.valid }
+        invalid_reasons:
+          type: array
+          items: { type: string }
+          x-crewdash-field: ledger_events.invalid_reasons
+        ts_out_of_order: { type: boolean, x-crewdash-field: ledger_events.ts_out_of_order }
+        ingested_at: { type: string, x-crewdash-field: ledger_events.ingested_at }
+    StepRow:
+      type: object
+      additionalProperties: false
+      required: [run_key, step_id, position, name, status, declared, started, ended, duration_seconds, nodes, retries, agents_launched, agents_cap, agents_model, batches, gates_requested, gate_wait_seconds, events, errors]
+      properties:
+        run_key: { type: string, x-crewdash-field: ledger_events.run_key }
+        step_id: { type: string, x-crewdash-field: ledger_events.step }
+        position: { type: integer, x-crewdash-derived: "declared order in run.json steps[] then first-seen order in the ledger" }
+        name: { type: string, x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].name" }
+        status: { type: string, x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].status" }
+        declared: { type: boolean, x-crewdash-derived: "true when the step appears in run.json steps[]" }
+        started: { type: [string, "null"], x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].started" }
+        ended: { type: [string, "null"], x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].ended" }
+        duration_seconds: { type: [number, "null"], x-crewdash-derived: "ended - started, or step_start to step_end in the ledger" }
+        nodes:
+          type: array
+          items: { type: string }
+          x-crewdash-field: ledger_events.node
+        retries: { type: integer, x-crewdash-derived: "run.json steps[].retries, or count of the step's retry ledger lines" }
+        agents_launched: { type: [integer, "null"], x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].agents.launched" }
+        agents_cap: { type: [integer, "null"], x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].agents.cap" }
+        agents_model: { type: [string, "null"], x-crewdash-field: run_records.document, x-crewdash-path: "$.steps[*].agents.model" }
+        batches: { type: integer, x-crewdash-derived: "length of run.json steps[].batches" }
+        gates_requested: { type: integer, x-crewdash-derived: count of the step's gate_requested ledger lines }
+        gate_wait_seconds: { type: number, x-crewdash-derived: "sum of the gate waits whose gate_requested is in the step, paired as runs_index.gate_wait_seconds (by detail.gate label, latest open first, in any step)" }
+        events: { type: integer, x-crewdash-derived: uniqExact(ledger_events.event_id) of the step }
+        errors: { type: integer, x-crewdash-derived: count of the step's error ledger lines }
+    TimelineItem:
+      type: object
+      additionalProperties: false
+      required: [kind, item_id, label, node, session_id, agent_id, tool_name, started_at, ended_at, duration_seconds, status]
+      properties:
+        kind: { enum: [ledger, session, agent, tool], x-crewdash-derived: which source the bar comes from }
+        item_id: { type: string, x-crewdash-derived: "event_id, session_id, agent_id, or tool_use_id of the bar" }
+        label: { type: string, x-crewdash-derived: plain-text label built from meta fields }
+        node: { type: string, x-crewdash-field: ledger_events.node }
+        session_id: { type: string, x-crewdash-field: hook_events.session_id }
+        agent_id: { type: string, x-crewdash-field: hook_events.agent_id }
+        tool_name: { type: string, x-crewdash-field: hook_events.tool_name }
+        started_at: { type: [string, "null"], x-crewdash-derived: earliest ts_parsed of the bar's rows }
+        ended_at: { type: [string, "null"], x-crewdash-derived: latest ts_parsed of the bar's rows }
+        duration_seconds: { type: [number, "null"], x-crewdash-derived: ended_at - started_at }
+        status: { type: string, x-crewdash-derived: "done, running, failed, or denied from the closing event; a session bar is done, running, or idle by the session's state" }
+    StepTimeline:
+      type: object
+      additionalProperties: false
+      required: [run_key, step_id, items]
+      properties:
+        run_key: { type: string, x-crewdash-field: runs_index.run_key }
+        step_id: { type: string, x-crewdash-field: ledger_events.step }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TimelineItem" }
+    Efficiency:
+      type: object
+      additionalProperties: false
+      required: [run_key, wall_seconds, critical_path_seconds, critical_path_share, critical_path_steps, active_seconds, gate_wait_seconds, unattributed_seconds, retry_amplification, agents_launched, agents_cap, fan_out_peak, computed_at]
+      properties:
+        run_key: { type: string, x-crewdash-field: runs_index.run_key }
+        wall_seconds: { type: [number, "null"], x-crewdash-derived: run ended (or now) - started }
+        critical_path_seconds: { type: [number, "null"], x-crewdash-derived: longest dependent chain of step durations in declared order }
+        critical_path_share: { type: [number, "null"], x-crewdash-derived: critical_path_seconds / wall_seconds }
+        critical_path_steps:
+          type: array
+          items: { type: string }
+          x-crewdash-derived: step ids on the critical path
+        active_seconds: { type: number, x-crewdash-derived: wall time covered by at least one ledger step or attributed session event }
+        gate_wait_seconds: { type: number, x-crewdash-derived: "the gate waits of the run (an open gate until now), merged and clipped to the run window, so active, gate wait, and unattributed time add up to the wall time; runs_index.gate_wait_seconds when the run has no start" }
+        unattributed_seconds: { type: number, x-crewdash-derived: wall time minus active and gate-wait time }
+        retry_amplification: { type: [number, "null"], x-crewdash-derived: attempts / distinct items (retry and item_complete ledger lines) }
+        agents_launched: { type: integer, x-crewdash-field: runs_index.agents_launched }
+        agents_cap: { type: [integer, "null"], x-crewdash-field: runs_index.agents_cap }
+        fan_out_peak: { type: integer, x-crewdash-derived: most sub-agents open at once across attributed sessions }
+        computed_at: { type: string, format: date-time, x-crewdash-derived: server clock }
+    SessionSummary:
+      type: object
+      additionalProperties: false
+      required: [session_id, project, workflow, run_id, run_key, attribution, cwd, git_branch, claude_version, main_model, permission_mode, started_at, ended_at, last_event_at, state, end_reason, agents_launched, agents_open, tool_calls, tool_failures, permission_denials, api_errors, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, sources]
+      properties:
+        session_id: { type: string, x-crewdash-field: sessions.session_id }
+        project: { type: string, x-crewdash-field: sessions.project }
+        workflow: { type: string, x-crewdash-field: sessions.workflow }
+        run_id: { type: string, x-crewdash-field: sessions.run_id }
+        run_key: { type: string, x-crewdash-field: sessions.run_key }
+        attribution: { enum: [resource, declared, cwd_window, unattributed], x-crewdash-field: sessions.attribution }
+        cwd: { type: string, x-crewdash-field: sessions.cwd }
+        git_branch: { type: string, x-crewdash-field: sessions.git_branch }
+        claude_version: { type: string, x-crewdash-field: sessions.claude_version }
+        main_model: { type: string, x-crewdash-field: sessions.main_model }
+        permission_mode: { type: string, x-crewdash-field: sessions.permission_mode }
+        started_at: { type: [string, "null"], x-crewdash-field: sessions.started_at }
+        ended_at: { type: [string, "null"], x-crewdash-field: sessions.ended_at }
+        last_event_at: { type: string, x-crewdash-field: sessions.last_event_at }
+        state: { enum: [active, idle, ended], x-crewdash-field: sessions.state }
+        end_reason: { type: string, x-crewdash-field: sessions.end_reason }
+        agents_launched: { type: integer, x-crewdash-field: sessions.agents_launched }
+        agents_open: { type: integer, x-crewdash-field: sessions.agents_open }
+        tool_calls: { type: integer, x-crewdash-field: sessions.tool_calls }
+        tool_failures: { type: integer, x-crewdash-field: sessions.tool_failures }
+        permission_denials: { type: integer, x-crewdash-field: sessions.permission_denials }
+        api_errors: { type: integer, x-crewdash-field: sessions.api_errors }
+        input_tokens: { type: integer, x-crewdash-field: sessions.input_tokens }
+        output_tokens: { type: integer, x-crewdash-field: sessions.output_tokens }
+        cache_read_tokens: { type: integer, x-crewdash-field: sessions.cache_read_tokens }
+        cache_creation_tokens: { type: integer, x-crewdash-field: sessions.cache_creation_tokens }
+        cost_usd: { type: number, x-crewdash-field: sessions.cost_usd }
+        sources:
+          type: array
+          items: { type: string }
+          x-crewdash-field: sessions.sources
+    AgentLink:
+      type: object
+      additionalProperties: false
+      required: [session_id, agent_id, agent_type, parent_agent_id, spawn_tool_use_id, candidate_tool_use_ids, link_method, spawned_at, ended_at, evidence_event_ids]
+      properties:
+        session_id: { type: string, x-crewdash-field: agent_links.session_id }
+        agent_id: { type: string, x-crewdash-field: agent_links.agent_id }
+        agent_type: { type: string, x-crewdash-field: agent_links.agent_type }
+        parent_agent_id: { type: string, x-crewdash-field: agent_links.parent_agent_id }
+        spawn_tool_use_id: { type: string, x-crewdash-field: agent_links.spawn_tool_use_id }
+        candidate_tool_use_ids:
+          type: array
+          items: { type: string }
+          x-crewdash-field: agent_links.candidate_tool_use_ids
+        link_method: { enum: [trace, hook, transcript, inferred, ambiguous], x-crewdash-field: agent_links.link_method }
+        spawned_at: { type: [string, "null"], x-crewdash-field: agent_links.spawned_at }
+        ended_at: { type: [string, "null"], x-crewdash-derived: ts_parsed of the sub-agent's SubagentStop hook event }
+        evidence_event_ids:
+          type: array
+          items: { type: string }
+          x-crewdash-field: agent_links.evidence_event_ids
+    ToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool_use_id, session_id, agent_id, tool_name, started_at, ended_at, duration_seconds, outcome, tool_input_sha256, tool_input_bytes, tool_response_bytes, injection_flag, sensitive_path_flag]
+      properties:
+        tool_use_id: { type: string, x-crewdash-field: hook_events.tool_use_id }
+        session_id: { type: string, x-crewdash-field: hook_events.session_id }
+        agent_id: { type: string, x-crewdash-field: hook_events.agent_id }
+        tool_name: { type: string, x-crewdash-field: hook_events.tool_name }
+        started_at: { type: [string, "null"], x-crewdash-derived: ts_parsed of the PreToolUse hook event }
+        ended_at: { type: [string, "null"], x-crewdash-derived: ts_parsed of the PostToolUse / PostToolUseFailure / PermissionDenied event }
+        duration_seconds: { type: [number, "null"], x-crewdash-derived: "hook_events.duration_ms / 1000, or ended_at - started_at" }
+        outcome: { enum: [success, failure, denied, open], x-crewdash-derived: closing hook event name (open while none) }
+        tool_input_sha256: { type: string, x-crewdash-field: hook_events.tool_input_sha256 }
+        tool_input_bytes: { type: integer, x-crewdash-field: hook_events.tool_input_bytes }
+        tool_response_bytes: { type: integer, x-crewdash-field: hook_events.tool_response_bytes }
+        injection_flag: { type: boolean, x-crewdash-field: hook_events.injection_flag }
+        sensitive_path_flag: { type: boolean, x-crewdash-field: hook_events.sensitive_path_flag }
+    Evidence:
+      type: object
+      additionalProperties: false
+      required: [event_ids, tables, params]
+      properties:
+        event_ids:
+          type: array
+          items: { type: string }
+          x-crewdash-field: detections.evidence_event_ids
+        tables:
+          type: array
+          items: { type: string }
+          x-crewdash-field: detections.evidence_tables
+        params: { type: object, x-crewdash-field: detections.evidence_params }
+    Detection:
+      type: object
+      additionalProperties: false
+      required: [finding_uid, analytic_uid, analytic_name, finding_title, message, tier, severity_id, severity, status_id, status, activity_id, class_uid, category_uid, type_uid, time, first_seen_time, last_seen_time, count, project, workflow, run_id, run_key, session_id, agent_id, push_decision, evidence, acknowledged, acknowledged_at, acknowledged_by]
+      properties:
+        finding_uid: { type: string, x-crewdash-field: detections.finding_uid }
+        analytic_uid: { type: string, x-crewdash-field: detections.analytic_uid }
+        analytic_name: { type: string, x-crewdash-field: detections.analytic_name }
+        finding_title: { type: string, x-crewdash-field: detections.finding_title }
+        message: { type: string, x-crewdash-field: detections.message }
+        tier: { type: integer, x-crewdash-field: detections.tier }
+        severity_id: { type: integer, x-crewdash-field: detections.severity_id }
+        severity: { type: string, x-crewdash-field: detections.severity }
+        status_id: { type: integer, x-crewdash-field: detections.status_id }
+        status: { type: string, x-crewdash-field: detections.status }
+        activity_id: { type: integer, x-crewdash-field: detections.activity_id }
+        class_uid: { type: integer, x-crewdash-field: detections.class_uid }
+        category_uid: { type: integer, x-crewdash-field: detections.category_uid }
+        type_uid: { type: integer, x-crewdash-field: detections.type_uid }
+        time: { type: string, x-crewdash-field: detections.time }
+        first_seen_time: { type: string, x-crewdash-field: detections.first_seen_time }
+        last_seen_time: { type: string, x-crewdash-field: detections.last_seen_time }
+        count: { type: integer, x-crewdash-field: detections.count }
+        project: { type: string, x-crewdash-field: detections.project }
+        workflow: { type: string, x-crewdash-field: detections.workflow }
+        run_id: { type: string, x-crewdash-field: detections.run_id }
+        run_key: { type: string, x-crewdash-field: detections.run_key }
+        session_id: { type: string, x-crewdash-field: detections.session_id }
+        agent_id: { type: string, x-crewdash-field: detections.agent_id }
+        push_decision: { enum: [push, digest, dashboard], x-crewdash-field: detections.push_decision }
+        evidence: { $ref: "#/components/schemas/Evidence" }
+        acknowledged: { type: boolean, x-crewdash-field: detections.acknowledged }
+        acknowledged_at: { type: [string, "null"], x-crewdash-field: detections.acknowledged_at }
+        acknowledged_by: { type: string, x-crewdash-field: detections.acknowledged_by }
+    AckRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        acknowledged_by: { type: string, pattern: "^[A-Za-z0-9 ._@-]{1,64}$", default: operator, x-crewdash-field: detections.acknowledged_by }
+    CatalogRule:
+      type: object
+      additionalProperties: false
+      required: [analytic_uid, title, tier, severity, severity_id, rule_status, schedule_kind, every_seconds, inputs, params, refs, budget_route, max_per_day, rule_sha256, loaded_at]
+      properties:
+        analytic_uid: { type: string, x-crewdash-field: detections_catalog.analytic_uid }
+        title: { type: string, x-crewdash-field: detections_catalog.title }
+        tier: { type: integer, x-crewdash-field: detections_catalog.tier }
+        severity: { type: string, x-crewdash-field: detections_catalog.severity }
+        severity_id: { type: integer, x-crewdash-field: detections_catalog.severity_id }
+        rule_status: { type: string, x-crewdash-field: detections_catalog.rule_status }
+        schedule_kind: { type: string, x-crewdash-field: detections_catalog.schedule_kind }
+        every_seconds: { type: [integer, "null"], x-crewdash-field: detections_catalog.every_seconds }
+        inputs:
+          type: array
+          items: { type: string }
+          x-crewdash-field: detections_catalog.inputs
+        params: { type: object, x-crewdash-field: detections_catalog.params }
+        refs:
+          type: array
+          items: { type: string }
+          x-crewdash-field: detections_catalog.refs
+        budget_route: { type: string, x-crewdash-field: detections_catalog.budget_route }
+        max_per_day: { type: [integer, "null"], x-crewdash-field: detections_catalog.max_per_day }
+        rule_sha256: { type: string, x-crewdash-field: detections_catalog.rule_sha256 }
+        loaded_at: { type: string, x-crewdash-field: detections_catalog.ingested_at }
+    SeverityCount:
+      type: object
+      additionalProperties: false
+      required: [severity, count, open]
+      properties:
+        severity: { enum: [high, medium, low, info], x-crewdash-derived: "detections.severity_id as the API's severity word (Critical and Fatal count as high)" }
+        count: { type: integer, x-crewdash-derived: count() of the matching detections at this severity }
+        open: { type: integer, x-crewdash-derived: "countIf(acknowledged = 0) of them" }
+    RuleCount:
+      type: object
+      additionalProperties: false
+      required: [analytic_uid, analytic_name, severity, count, open, pushed]
+      properties:
+        analytic_uid: { type: string, x-crewdash-field: detections.analytic_uid }
+        analytic_name: { type: string, x-crewdash-field: detections.analytic_name }
+        severity: { enum: [high, medium, low, info], x-crewdash-derived: "the rule's highest severity among the matching detections" }
+        count: { type: integer, x-crewdash-derived: count() of the matching detections of the rule }
+        open: { type: integer, x-crewdash-derived: "countIf(acknowledged = 0) of them" }
+        pushed: { type: integer, x-crewdash-derived: "countIf(push_decision = 'push') of them" }
+    DetectionSummary:
+      type: object
+      additionalProperties: false
+      required: [total, open, severities, rules, last_seen]
+      properties:
+        total: { type: integer, x-crewdash-derived: count() of every detection matching the filters }
+        open: { type: integer, x-crewdash-derived: "countIf(acknowledged = 0) of them" }
+        last_seen: { type: [string, "null"], x-crewdash-derived: "max(last_seen_time) of them: with the counts, a cheap sign that the list has not changed" }
+        severities:
+          type: array
+          description: The four severities, most severe first, zeros included.
+          items: { $ref: "#/components/schemas/SeverityCount" }
+        rules:
+          type: array
+          description: Each rule with matching detections, most severe then most numerous first.
+          items: { $ref: "#/components/schemas/RuleCount" }
+    HealthCheck:
+      type: object
+      additionalProperties: false
+      required: [component, check_name, status, value, unit, detail, observed_at]
+      properties:
+        component: { type: string, x-crewdash-field: pipeline_health.component }
+        check_name: { type: string, x-crewdash-field: pipeline_health.check_name }
+        status: { enum: [ok, warn, error, unknown], x-crewdash-derived: "pipeline_health.status of the newest reading; warn, with detail.stale_seconds, when a canary, ingest, or detect reading is older than 600 s (the component stopped reporting)" }
+        value: { type: [number, "null"], x-crewdash-field: pipeline_health.value }
+        unit: { type: string, x-crewdash-field: pipeline_health.unit }
+        detail: { type: object, x-crewdash-field: pipeline_health.detail }
+        observed_at: { type: string, x-crewdash-field: pipeline_health.observed_at }
+    CanaryLag:
+      type: object
+      additionalProperties: false
+      required: [last_written_at, last_stored_at, store_lag_seconds, screen_lag_seconds, p95_screen_lag_seconds_30m, target_seconds]
+      properties:
+        last_written_at: { type: [string, "null"], x-crewdash-field: pipeline_health.observed_at }
+        last_stored_at: { type: [string, "null"], x-crewdash-field: pipeline_health.ingested_at }
+        store_lag_seconds: { type: [number, "null"], x-crewdash-field: pipeline_health.value }
+        screen_lag_seconds: { type: [number, "null"], x-crewdash-derived: API clock at display minus last_written_at }
+        p95_screen_lag_seconds_30m: { type: [number, "null"], x-crewdash-derived: p95 of the screen lag of canaries over the last 30 minutes }
+        target_seconds: { type: number, x-crewdash-derived: "target: 15" }
+    PipelineHealth:
+      type: object
+      additionalProperties: false
+      required: [generated_at, status, canary, checks, validation_failures_24h, collector_queue_size, disk_free_bytes, last_audit_seal_at]
+      properties:
+        generated_at: { type: string, format: date-time, x-crewdash-derived: server clock }
+        status: { enum: [ok, warn, error, unknown], x-crewdash-derived: "worst status of the newest reading per component and check, a stale periodic reading counting as warn" }
+        canary: { $ref: "#/components/schemas/CanaryLag" }
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/HealthCheck" }
+        validation_failures_24h: { type: integer, x-crewdash-field: ledger_events.valid }
+        collector_queue_size: { type: [number, "null"], x-crewdash-field: pipeline_health.value }
+        disk_free_bytes: { type: [number, "null"], x-crewdash-field: pipeline_health.value }
+        last_audit_seal_at: { type: [string, "null"], x-crewdash-field: pipeline_health.observed_at }
+    StreamEvent:
+      type: object
+      additionalProperties: false
+      required: [id, type, ingested_at, data]
+      properties:
+        id: { type: string, pattern: "^\\d{13}-\\d+$", x-crewdash-derived: "cursor: <ingested_at epoch milliseconds>-<sequence>" }
+        type: { enum: [detection, run, session, health, canary], x-crewdash-derived: which table the change came from }
+        ingested_at: { type: string, x-crewdash-derived: ingested_at of the changed row }
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/Detection"
+            - $ref: "#/components/schemas/RunSummary"
+            - $ref: "#/components/schemas/SessionSummary"
+            - $ref: "#/components/schemas/HealthCheck"
+            - $ref: "#/components/schemas/CanaryLag"

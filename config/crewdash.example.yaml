@@ -1,0 +1,87 @@
+# Example crew-dash settings, loaded by src/crewdash/config.py (load_settings).
+#
+# The setup script's admin render step writes the operator's copy to
+# $CREWDASH_HOME/crewdash.yaml (or config/crewdash.local.yaml in a checkout);
+# both are git-ignored. Every key is optional: a missing key keeps the default
+# shown here. Unknown keys are rejected.
+#
+# Inside the containers, CREWDASH_* environment variables set by
+# docker/compose.yaml win over this file (data home /data, the container
+# workspace and transcripts paths, the bind host, and the ports). The content
+# switches are read from this file only: no environment variable can turn
+# content storage on.
+
+# Data home: the store's backups, the audit archive, spool files, watermarks,
+# keys, logs, and the rendered Compose files. Never inside the repository.
+data_home: ~/.crewdash
+
+# Workspace roots holding runs/<workflow>/<run-id>/events.jsonl and
+# data/run.json. Each root is mounted read-only into the ingest container by
+# the rendered override compose.workspaces.yaml. Example entry: - <dir>
+workspace_roots: []
+
+# Claude Code transcripts, mounted read-only into the ingest container alone.
+# null turns transcript import off.
+transcripts_dir: ~/.claude/projects
+
+# Listen address inside a container; Compose sets CREWDASH_BIND_HOST for the
+# services that publish a port. Host-side ports are always on 127.0.0.1.
+bind_host: 127.0.0.1
+
+# Host-header allowlist for the machine API.
+allowed_hosts:
+  - 127.0.0.1
+  - localhost
+
+# Ports published on 127.0.0.1. The intake port is fixed at 8503 because the
+# hook plugin's HTTP hook URL takes no variables; any other value is rejected.
+ports:
+  ui: 8501
+  api: 8502
+  otlp_grpc: 4317
+  otlp_http: 4318
+  intake: 8503
+
+# Retention in days. hot_days covers the OTel exporter tables (rendered into
+# the collector's exporter ttl), hook events, transcript metadata, and pipeline
+# health (30, or 90 if disk allows); rollup_hourly_days covers agg_hourly,
+# sessions, and agent_links. Ledger events, run records, agg_daily,
+# detections, and the audit archive are kept indefinitely.
+retention:
+  hot_days: 30
+  rollup_hourly_days: 400
+  backups_keep: 8
+
+# Ingest polling intervals (seconds) and limits, per the near-real-time table.
+ingest:
+  hooks_seconds: 1.0
+  ledger_seconds: 2.0
+  runrecord_seconds: 2.0
+  transcripts_seconds: 2.0
+  canary_seconds: 60.0
+  lineage_window_seconds: 5.0
+  discovery_max_depth: 4
+  max_record_bytes: 1048576
+
+# Content switches, one per source. All off: no prompt, argument, output, or
+# message text is stored. Turning one on is an explicit operator decision.
+content:
+  hooks: false
+  transcripts: false
+  otel: false
+
+# ClickHouse on the Compose backend network (HTTP interface 8123, confirmed). Each user's password is the Compose secret file <secrets_dir>/<user>.
+store:
+  host: clickhouse
+  http_port: 8123
+  database: crewdash
+  reader_user: crewdash_reader
+  writer_user: crewdash_writer
+  ack_user: crewdash_ack
+  secrets_dir: /run/secrets
+
+# Pushed-alert budget at most 5 pushed alerts a day across all
+# rules, of which at most 3 medium.
+alerts:
+  max_pushed_per_day: 5
+  medium_pushed_per_day: 3

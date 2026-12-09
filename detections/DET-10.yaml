@@ -1,0 +1,42 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-10
+title: Instruction-shaped text in a tool result
+description: >-
+  The intake's pattern flag on a tool result (info), one finding per session,
+  prompt, and pattern set counting the flagged results; the editing tools'
+  results echo the agent's own input and are not screened. Raised to high
+  when DET-20 fires, an egress tool follows in the same turn, or a write tool
+  is among the next few calls; the budget route below is the info route, and
+  the raised alert follows the high route.
+status: active
+python: crewdash.detect.tier1:det10_instruction_text
+tier: 1
+severity: info
+escalation:
+  to: high
+  when: DET-20 or a write or egress tool follows in the same turn
+inputs:
+  - hook_events.session_id
+  - hook_events.prompt_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.ts_parsed
+  - hook_events.injection_flag
+  - hook_events.injection_pattern_ids
+  - hook_events.sensitive_path_flag
+schedule:
+  kind: batch
+params:
+  write_tools: ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"]
+  egress_tools: ["WebFetch", "WebSearch"]
+  echo_tools: ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+  follow_within_calls: 3
+fixture:
+  positive: det10_positive
+  negative: det10_negative
+budget:
+  route: dashboard
+refs:
+  - "contentSecurity_promptInjectionScreening_guide.md"
+  - "[28] SI-4(16)"

@@ -1,0 +1,210 @@
+schema_version: "1.0.0"
+description: >-
+  OTTL statements the collector's transform processor runs (pipeline order:
+  memory_limiter, redaction, transform, batch). They add the normalized names
+  (gen_ai.* from the pinned GenAI conventions and the crew.* namespace) beside
+  the raw attributes, which are kept as received; hash the PII attribute
+  user.email and delete the raw value; write SHA-256 and byte-length twins for
+  every content-bearing attribute; and, only when crewdash.yaml content.otel is
+  false (the default), delete those content attributes as defense in depth
+  behind the launcher's own switches. The setup script renders
+  config/otelcol.yaml as statements.always.<context> followed by
+  statements.content_off.<context> when content.otel is false. Attribute names
+  are from the Claude Code telemetry documentation; OTTL function names (set,
+  delete_key, keep_keys, SHA256, Len, Int) and the context names are for
+  otelcol-contrib 0.162.0 and are unverified until validated against the rendered
+  config. Len is assumed to count bytes for strings (unverified).
+
+semconv:
+  repository: open-telemetry/semantic-conventions-genai
+  commit: unverified # no tagged release, Development stability
+  cache_write_name: gen_ai.usage.cache_write.input_tokens # older conventions: gen_ai.usage.cache_creation.input_tokens
+
+processor: transform
+error_mode: ignore
+
+# The launcher (crewdash claude) keeps every source content switch off.
+launcher_env:
+  set:
+    CLAUDE_CODE_ENABLE_TELEMETRY: "1"
+    OTEL_LOG_USER_PROMPTS: "0"
+    OTEL_LOG_ASSISTANT_RESPONSES: "0" # falls back to OTEL_LOG_USER_PROMPTS when unset, so set it
+    OTEL_LOG_TOOL_DETAILS: "0"
+    OTEL_LOG_TOOL_CONTENT: "0"
+  unset:
+    - OTEL_LOG_RAW_API_BODIES # off when unset; its values are 1 or file:<dir>
+
+# Content-bearing attributes, per OTTL context. Each has a content row and
+# _sha256 / _bytes twin rows in contracts/fields.csv.
+content_keys:
+  log:
+    - prompt # user_prompt
+    - prompt_text # user_prompt (second copy)
+    - response # assistant_response only (feedback_survey also uses this key for a meta value)
+    - tool_parameters # tool_result, tool_decision
+    - tool_input # tool_result
+    - body # api_request_body, api_response_body
+    - system_prompt # system_prompt event; key name unverified, so content_off keeps only meta keys on that event
+  span:
+    - user_prompt # claude_code.interaction
+    - tool_input # claude_code.tool under detailed beta tracing
+    - file_path # claude_code.tool input-derived argument
+    - new_context # detailed beta tracing
+    - response.model_output # claude_code.llm_request under detailed beta tracing
+  spanevent:
+    - tool.output # span event on claude_code.tool; its attribute keys are unverified, so content_off clears them all
+
+pii_hashed_keys:
+  - user.email # standard attribute under OAuth sign-in; stored only as user.email_sha256
+
+# Meta keys kept on a system_prompt event when content.otel is false.
+system_prompt_meta_keys:
+  - event.name
+  - event.timestamp
+  - event.sequence
+  - session.id
+  - prompt.id
+  - user.id
+  - user.account_uuid
+  - user.account_id
+  - organization.id
+  - user.email_sha256
+  - gen_ai.conversation.id
+
+# Redaction processor (runs before transform): keeps every key and masks values
+# matching contracts/secret_patterns.yaml, whose regexes are RE2-compatible.
+# Setting names unverified.
+redaction:
+  allow_all_keys: true
+  blocked_values_from: contracts/secret_patterns.yaml
+
+# The clickhouseexporter's single ttl comes from crewdash.yaml retention.hot_days.
+exporter_ttl_from: retention.hot_days
+
+statements:
+  always:
+    resource:
+      - 'set(attributes["crew.source"], "otel")'
+      - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+      - 'delete_key(attributes, "user.email")'
+    log:
+      - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+      - 'delete_key(attributes, "user.email")'
+      - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+      - 'set(attributes["gen_ai.request.model"], attributes["model"]) where attributes["model"] != nil and attributes["gen_ai.request.model"] == nil'
+      - 'set(attributes["gen_ai.tool.name"], attributes["tool_name"]) where attributes["tool_name"] != nil and attributes["gen_ai.tool.name"] == nil'
+      - 'set(attributes["gen_ai.tool.call.id"], attributes["tool_use_id"]) where attributes["tool_use_id"] != nil and attributes["gen_ai.tool.call.id"] == nil'
+      - 'set(attributes["gen_ai.agent.name"], attributes["agent_type"]) where attributes["agent_type"] != nil and attributes["gen_ai.agent.name"] == nil'
+      - 'set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + Int(attributes["cache_read_tokens"]) + Int(attributes["cache_creation_tokens"])) where attributes["input_tokens"] != nil and attributes["cache_read_tokens"] != nil and attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.input_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.output_tokens"], Int(attributes["output_tokens"])) where attributes["output_tokens"] != nil and attributes["gen_ai.usage.output_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.cache_read.input_tokens"], Int(attributes["cache_read_tokens"])) where attributes["cache_read_tokens"] != nil and attributes["gen_ai.usage.cache_read.input_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.cache_write.input_tokens"], Int(attributes["cache_creation_tokens"])) where attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.cache_write.input_tokens"] == nil'
+      - 'set(attributes["prompt_sha256"], SHA256(attributes["prompt"])) where attributes["prompt"] != nil'
+      - 'set(attributes["prompt_bytes"], Len(attributes["prompt"])) where attributes["prompt"] != nil'
+      - 'set(attributes["prompt_text_sha256"], SHA256(attributes["prompt_text"])) where attributes["prompt_text"] != nil'
+      - 'set(attributes["prompt_text_bytes"], Len(attributes["prompt_text"])) where attributes["prompt_text"] != nil'
+      - 'set(attributes["response_sha256"], SHA256(attributes["response"])) where attributes["event.name"] == "assistant_response" and attributes["response"] != nil'
+      - 'set(attributes["response_bytes"], Len(attributes["response"])) where attributes["event.name"] == "assistant_response" and attributes["response"] != nil'
+      - 'set(attributes["tool_parameters_sha256"], SHA256(attributes["tool_parameters"])) where attributes["tool_parameters"] != nil'
+      - 'set(attributes["tool_parameters_bytes"], Len(attributes["tool_parameters"])) where attributes["tool_parameters"] != nil'
+      - 'set(attributes["tool_input_sha256"], SHA256(attributes["tool_input"])) where attributes["tool_input"] != nil'
+      - 'set(attributes["tool_input_bytes"], Len(attributes["tool_input"])) where attributes["tool_input"] != nil'
+      - 'set(attributes["body_sha256"], SHA256(attributes["body"])) where attributes["body"] != nil'
+      - 'set(attributes["body_bytes"], Len(attributes["body"])) where attributes["body"] != nil'
+      - 'set(attributes["system_prompt_sha256"], SHA256(attributes["system_prompt"])) where attributes["event.name"] == "system_prompt" and attributes["system_prompt"] != nil'
+      - 'set(attributes["system_prompt_bytes"], Len(attributes["system_prompt"])) where attributes["event.name"] == "system_prompt" and attributes["system_prompt"] != nil'
+    span:
+      - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+      - 'delete_key(attributes, "user.email")'
+      - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+      - 'set(attributes["gen_ai.agent.id"], attributes["agent_id"]) where attributes["agent_id"] != nil and attributes["gen_ai.agent.id"] == nil'
+      - 'set(attributes["gen_ai.tool.name"], attributes["tool_name"]) where attributes["tool_name"] != nil and attributes["gen_ai.tool.name"] == nil'
+      - 'set(attributes["gen_ai.usage.input_tokens"], Int(attributes["input_tokens"]) + Int(attributes["cache_read_tokens"]) + Int(attributes["cache_creation_tokens"])) where attributes["input_tokens"] != nil and attributes["cache_read_tokens"] != nil and attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.input_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.output_tokens"], Int(attributes["output_tokens"])) where attributes["output_tokens"] != nil and attributes["gen_ai.usage.output_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.cache_read.input_tokens"], Int(attributes["cache_read_tokens"])) where attributes["cache_read_tokens"] != nil and attributes["gen_ai.usage.cache_read.input_tokens"] == nil'
+      - 'set(attributes["gen_ai.usage.cache_write.input_tokens"], Int(attributes["cache_creation_tokens"])) where attributes["cache_creation_tokens"] != nil and attributes["gen_ai.usage.cache_write.input_tokens"] == nil'
+      - 'set(attributes["user_prompt_sha256"], SHA256(attributes["user_prompt"])) where attributes["user_prompt"] != nil'
+      - 'set(attributes["user_prompt_bytes"], Len(attributes["user_prompt"])) where attributes["user_prompt"] != nil'
+      - 'set(attributes["tool_input_sha256"], SHA256(attributes["tool_input"])) where attributes["tool_input"] != nil'
+      - 'set(attributes["tool_input_bytes"], Len(attributes["tool_input"])) where attributes["tool_input"] != nil'
+      - 'set(attributes["file_path_sha256"], SHA256(attributes["file_path"])) where attributes["file_path"] != nil'
+      - 'set(attributes["file_path_bytes"], Len(attributes["file_path"])) where attributes["file_path"] != nil'
+      - 'set(attributes["new_context_sha256"], SHA256(attributes["new_context"])) where attributes["new_context"] != nil'
+      - 'set(attributes["new_context_bytes"], Len(attributes["new_context"])) where attributes["new_context"] != nil'
+      - 'set(attributes["response.model_output_sha256"], SHA256(attributes["response.model_output"])) where attributes["response.model_output"] != nil'
+      - 'set(attributes["response.model_output_bytes"], Len(attributes["response.model_output"])) where attributes["response.model_output"] != nil'
+    datapoint:
+      - 'set(attributes["user.email_sha256"], SHA256(attributes["user.email"])) where attributes["user.email"] != nil'
+      - 'delete_key(attributes, "user.email")'
+      - 'set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil and attributes["gen_ai.conversation.id"] == nil'
+      - 'set(attributes["gen_ai.request.model"], attributes["model"]) where attributes["model"] != nil and attributes["gen_ai.request.model"] == nil'
+      - 'set(attributes["gen_ai.agent.name"], attributes["agent.name"]) where attributes["agent.name"] != nil and attributes["gen_ai.agent.name"] == nil'
+  content_off:
+    log:
+      - 'delete_key(attributes, "prompt")'
+      - 'delete_key(attributes, "prompt_text")'
+      - 'delete_key(attributes, "response") where attributes["event.name"] == "assistant_response"'
+      - 'delete_key(attributes, "tool_parameters")'
+      - 'delete_key(attributes, "tool_input")'
+      - 'delete_key(attributes, "body")'
+      - 'delete_key(attributes, "system_prompt")'
+      - 'keep_keys(attributes, ["event.name", "event.timestamp", "event.sequence", "session.id", "prompt.id", "user.id", "user.account_uuid", "user.account_id", "organization.id", "user.email_sha256", "gen_ai.conversation.id"]) where attributes["event.name"] == "system_prompt"'
+      - 'set(body, "") where attributes["event.name"] == "system_prompt" or attributes["event.name"] == "api_request_body" or attributes["event.name"] == "api_response_body"'
+    span:
+      - 'delete_key(attributes, "user_prompt")'
+      - 'delete_key(attributes, "tool_input")'
+      - 'delete_key(attributes, "file_path")'
+      - 'delete_key(attributes, "new_context")'
+      - 'delete_key(attributes, "response.model_output")'
+    spanevent:
+      - 'keep_keys(attributes, []) where name == "tool.output"'
+
+# Events and metrics Claude Code emits (per the Claude Code documentation), for queries and DET rules.
+reference:
+  events:
+    - user_prompt
+    - assistant_response
+    - tool_result
+    - tool_decision
+    - api_request
+    - api_error
+    - api_refusal
+    - api_request_body
+    - api_response_body
+    - api_retries_exhausted
+    - permission_mode_changed
+    - auth
+    - mcp_server_connection
+    - internal_error
+    - plugin_installed
+    - plugin_loaded
+    - skill_activated
+    - at_mention
+    - hook_registered
+    - hook_execution_start
+    - hook_execution_complete
+    - hook_plugin_metrics
+    - compaction
+    - subagent_completed # carries agent_type, no agent_id
+    - feedback_survey
+    - retention_sweep
+    - managed_settings_resolved
+    - system_prompt
+  metrics:
+    - claude_code.session.count
+    - claude_code.lines_of_code.count
+    - claude_code.pull_request.count
+    - claude_code.commit.count
+    - claude_code.cost.usage
+    - claude_code.token.usage
+    - claude_code.code_edit_tool.decision
+    - claude_code.active_time.total
+  spans:
+    - claude_code.interaction
+    - claude_code.llm_request
+    - claude_code.hook
+    - claude_code.tool
+    - claude_code.tool.blocked_on_user
+    - claude_code.tool.execution
+  query_source: [main, subagent, auxiliary]
+  token_types: [input, output, cacheRead, cacheCreation]

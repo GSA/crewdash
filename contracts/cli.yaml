@@ -1,0 +1,459 @@
+schema_version: "1.0.0"
+description: >-
+  The crew-dash command surface. crewdash is the host setup script
+  (scripts/setup.sh in POSIX sh, scripts/setup.ps1 in PowerShell), installed into
+  the data home; it only runs docker commands and simple file operations, and
+  every step that needs logic runs as a crewdash-svc admin task in the one-shot
+  admin container. teardown is the pair of host scripts that remove an install
+  completely (scripts/teardown.sh, scripts/teardown.ps1); they run docker,
+  claude, and simple file operations only, and call the setup script for the
+  purge. crewdash-svc is the single entry point inside the app image;
+  crewdash.svc builds one argparse parser and calls register(subparsers) on each
+  module below in the order listed (contracts/interfaces.py SVC_ENTRY_POINTS).
+
+svc:
+  executable: crewdash-svc
+  module: crewdash.svc
+  entry_points:
+    - name: ingest
+      module: crewdash.ingest
+      compose_service: ingest
+      kind: long_running
+      description: Poll ledgers, run records, the hook spool, and transcripts; write the store.
+    - name: intake
+      module: crewdash.intake
+      compose_service: intake
+      kind: long_running
+      description: Hook intake on 127.0.0.1:8503 (fixed); hash content in memory; append spool/hooks lines.
+    - name: sealer
+      module: crewdash.audit
+      compose_service: sealer
+      kind: long_running
+      description: Seal spool files into daily hash-chained NDJSON segments with signed checkpoints.
+    - name: detect
+      module: crewdash.detect
+      compose_service: detect
+      kind: long_running
+      description: Run Tier 1 per ingest batch and Tiers 2-3 on schedule; write detections.
+    - name: api
+      module: crewdash.serve
+      compose_service: api
+      kind: long_running
+      description: Machine API on the API port (contracts/api.openapi.yaml).
+    - name: ui
+      module: crewdash.ui
+      compose_service: ui
+      kind: long_running
+      description: Streamlit dashboard on the UI port.
+    - name: migrate
+      module: crewdash.store
+      compose_service: migrate
+      kind: one_shot
+      description: Apply forward-only migrations from contracts/ddl and record them in schema_migrations.
+    - name: admin
+      module: crewdash.admin
+      compose_service: admin
+      kind: one_shot
+      usage: crewdash-svc admin <task>
+      description: Setup and maintenance logic for the host script, run once per call under a Compose profile.
+      tasks:
+        - name: render
+          module: crewdash.admin.render
+          description: >-
+            Write crewdash.yaml from the options; render the Compose .env, the
+            workspace-mount and SELinux overrides, and claude.env; copy the
+            Compose files and the hook plugin out of the image into the data home.
+        - name: secrets
+          module: crewdash.admin.secrets
+          description: Generate the ClickHouse passwords and the Ed25519 audit key (0600) if absent.
+        - name: checks
+          module: crewdash.admin.checks
+          description: In-container preflight checks (free disk, data home writable as the service UID).
+        - name: doctor
+          module: crewdash.admin.doctor
+          description: Diagnose the installed stack; --json for machine output.
+        - name: backfill
+          module: crewdash.ingest.backfill
+          description: Re-ingest every configured source from the start; idempotent through event_id.
+        - name: backup
+          module: crewdash.store.backup
+          description: Write a store backup and an archive copy into backups/ (keep retention.backups_keep).
+        - name: restore
+          module: crewdash.store.backup
+          description: Restore a backup (the newest unless one is named).
+        - name: audit-verify
+          module: crewdash.audit.verify
+          description: Verify the audit hash chain and checkpoint signatures offline.
+
+crewdash:
+  scripts:
+    posix: scripts/setup.sh
+    powershell: scripts/setup.ps1
+  installed_as:
+    posix: [$CREWDASH_HOME/bin/crewdash]
+    powershell: [$CREWDASH_HOME/bin/crewdash.ps1, $CREWDASH_HOME/bin/crewdash.cmd]
+  default_command: install
+  runs_kinds:
+    sequence: several docker steps in a fixed order, the same order in both scripts
+    compose: docker compose on the host with the rendered files in the data home
+    admin: one-shot admin container (docker compose run --rm admin <task>)
+    ingest_task: one-shot of the ingest service with its mounts (docker compose run --rm --no-deps ingest admin <task>), so transcripts reach the ingest container alone
+    exec: exports claude.env and starts a host program
+    curl: follows the API event stream with curl on the host
+    host: file operations on the host alone, no docker (a run ledger under the current project folder, and the claim file in the data home)
+  options:
+    - name: --data-home
+      powershell: -DataHome
+      value: <dir>
+      description: Data home ($CREWDASH_HOME); the platform default is chosen by the setup script.
+    - name: --workspace
+      powershell: -Workspace
+      value: <dir>
+      repeatable: true
+      description: A workspace root to mount read-only; repeatable.
+    - name: --transcripts
+      powershell: -Transcripts
+      value: <dir>
+      description: Claude Code transcripts directory to mount read-only.
+    - name: --ports
+      powershell: -Ports
+      value: ui=<n>,api=<n>,otlp_grpc=<n>,otlp_http=<n>[,intake=<n>]
+      description: Host ports for the UI, API, and OTLP; the intake port stays 8503 because the hook URL takes no variables, except for a non-default --project (drills), where intake=<n> is accepted and Claude hooks do not reach it.
+    - name: --project
+      powershell: -Project
+      value: <name>
+      description: Compose project name (CREWDASH_PROJECT; default crewdash, or the data home's rendered value); scopes the containers, the named volumes, and the image tags <project>:local and <project>:rollback, so a drill never touches the live stack.
+    - name: --image
+      powershell: -Image
+      value: <ref>
+      description: Pull this app image instead of building one.
+    - name: --offline
+      powershell: -Offline
+      description: Build from .wheels/ with no index and skip docker compose pull.
+    - name: --dry-run
+      powershell: -DryRun
+      description: Print the plan, one docker command per line with host paths as placeholders; change nothing.
+  commands:
+    - name: install
+      runs: sequence
+      steps: [preflight, data_home, image, admin render, admin secrets, pull, migrate, up --wait, self_install]
+      exit_codes: [0, 1, 2, 3, 4, 5, 6]
+      description: Take a clean data home to a healthy stack; every step is safe to re-run.
+    - name: upgrade
+      runs: sequence
+      steps: [admin backup, tag rollback image, image, admin render, migrate, up --wait]
+      exit_codes: [0, 1, 2, 4, 5, 6, 7, 8]
+      description: Back up, build or pull, migrate, and start; on failure re-tag the rollback image, restore, and start the previous stack.
+    - name: uninstall
+      runs: sequence
+      options:
+        - name: --purge
+          powershell: -Purge
+          description: Back up, ask for confirmation, then remove the data home and the named volumes.
+        - name: --yes
+          powershell: -Yes
+          description: With --purge only, skip the confirmation prompt (for scripts).
+      exit_codes: [0, 1, 2, 4, 8, 9]
+      description: Stop and remove the services; keep the data home and named volumes unless --purge.
+    - name: up
+      runs: compose
+      compose_args: [up, -d, --wait]
+      exit_codes: [0, 1, 4, 5, 8]
+    - name: down
+      runs: compose
+      compose_args: [down]
+      exit_codes: [0, 1, 4, 8]
+    - name: status
+      runs: compose
+      compose_args: [ps]
+      options:
+        - name: --json
+          powershell: -Json
+          description: Machine-readable status.
+      exit_codes: [0, 1, 4, 5, 8]
+    - name: logs
+      runs: compose
+      compose_args: [logs]
+      value: '[service]'
+      exit_codes: [0, 1, 4, 8]
+    - name: doctor
+      runs: admin
+      admin_task: doctor
+      options:
+        - name: --json
+          powershell: -Json
+          description: Machine-readable report.
+      exit_codes: [0, 1, 4, 8, 11]
+    - name: backfill
+      runs: ingest_task
+      admin_task: backfill
+      exit_codes: [0, 1, 4, 8]
+    - name: backup
+      runs: admin
+      admin_task: backup
+      exit_codes: [0, 1, 4, 8]
+    - name: restore
+      runs: admin
+      admin_task: restore
+      value: '[backup]'
+      exit_codes: [0, 1, 4, 8]
+    - name: audit verify
+      runs: admin
+      admin_task: audit-verify
+      exit_codes: [0, 1, 4, 8, 10]
+    - name: claude
+      runs: exec
+      usage: crewdash claude [--run <id>] [--workflow <slug>] -- <claude args>
+      options:
+        - name: --run
+          powershell: -Run
+          value: <run-id>
+          description: >-
+            Sets crew.run.id in OTEL_RESOURCE_ATTRIBUTES; with --workflow, also
+            names the run to open (no run_start yet) or join (open); a run
+            that holds run_end is refused (exit 3).
+        - name: --workflow
+          powershell: -Workflow
+          value: <slug>
+          description: >-
+            Sets crew.workflow in OTEL_RESOURCE_ATTRIBUTES and declares the
+            run before claude starts, from the current folder as run open
+            does: the newest open run of <slug> (run_start and no run_end) is
+            joined (its ledger untouched), else a new one is opened; the
+            session's claim names it, and crew.run.id is its id.
+      environment:
+        - name: CREW_SESSION_TAG
+          value: <session-tag>
+          description: >-
+            A per-session tag, 16 lowercase hex characters from the system's
+            random source, exported to the claude process (and so to every
+            command the agent runs, among them crewdash run open); the plan
+            shows it as "env: CREW_SESSION_TAG=<session-tag>".
+        - name: CREW_WORKFLOW
+          value: <slug>
+          description: With --workflow, the declared run's workflow; unset otherwise.
+        - name: CREW_RUN_ID
+          value: <run-id>
+          description: With --workflow, the declared run's id; unset otherwise.
+        - name: CREW_RUN_DIR
+          value: <project folder>/runs/<slug>/<run-id>
+          description: >-
+            With --workflow, the declared run's folder (absolute), for
+            runlog event --run-dir; unset otherwise.
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: '[crew.run.id=<run-id>,][crew.workflow=<slug>,]crew.session.tag=<session-tag>'
+          description: The crew.* keys joined with commas and no spaces; crew.session.tag is always present.
+      description: >-
+        Export claude.env (contracts/otel_mapping.yaml launcher_env), a fresh
+        CREW_SESSION_TAG, and OTEL_RESOURCE_ATTRIBUTES with the crew.* keys (no
+        spaces; crew.session.tag always, crew.run.id and crew.workflow when
+        given), then start claude with the plugin-directory flag pointing at
+        the data home's copy of the plugin; the exit code is passed through.
+        With --workflow the run is declared first (see the option).
+      exit_codes: [0, 1, 2, 3, 8]
+    - name: notify
+      runs: curl
+      description: >-
+        Follow GET /v1/stream with curl (Last-Event-ID resume) and raise a desktop
+        notification for each detection whose push_decision is push.
+      exit_codes: [0, 1, 4, 8]
+    - name: run open
+      runs: host
+      usage: crewdash run open <slug> [<id>] [--status running]
+      options:
+        - name: --status
+          powershell: -Status
+          value: running
+          description: The only status an opened run can have; accepted for symmetry with run close.
+      description: >-
+        Declare a run from the project folder (the current folder; under one
+        of the workspace_roots of <data home>/crewdash.yaml, crew.project is
+        its path relative to that root, or the root's own name when the folder
+        is the root; under none, crew.project is the folder's name with
+        characters other than letters, digits, and . _ - (and a leading .)
+        replaced by _, and the ledger is mirrored to
+        <data home>/spool/runs/<project>/runs/<slug>/<id>/events.jsonl by
+        appending the bytes the ledger holds beyond the mirror, as run close,
+        runlog event, and claude --workflow also do; ingest reads the mirror
+        folder as a root whose paths start spool/runs/). Create
+        runs/<slug>/<id>/ and its data/
+        folder and append one run_start line to runs/<slug>/<id>/events.jsonl
+        (contracts/event.schema.json; detail.declared_by "crewdash run open",
+        detail.session_tag the tag or ""). <slug> and <id> hold letters,
+        digits, and . _ : / - only; <id> defaults to <UTC date>-N, N one more
+        than the day's run folders. Inside a crewdash claude session
+        (CREW_SESSION_TAG set) also write the claim
+        <data home>/spool/claims/<tag>.json (schema_version, session_tag,
+        project, project_dir, workflow, run_id, opened_at, closed_at,
+        status), whole and then renamed into place, so ingest attributes the
+        session to the run as "declared". Needs no Docker. Refuses (exit 3) a
+        ledger that already holds run_start. Without <id>, inside a session
+        whose CREW_WORKFLOW is <slug> and whose CREW_RUN_DIR is this folder's
+        runs/<slug>/<CREW_RUN_ID>, it writes nothing and reports that run
+        (exit 0).
+      exit_codes: [0, 1, 2, 3, 8]
+    - name: run close
+      runs: host
+      usage: crewdash run close <slug> <id> [--status complete|failed|blocked|abandoned]
+      options:
+        - name: --status
+          powershell: -Status
+          value: complete|failed|blocked|abandoned
+          description: The run's outcome (default complete).
+      description: >-
+        Append one run_end line (detail.status, detail.declared_by "crewdash
+        run close") to runs/<slug>/<id>/events.jsonl under the current project
+        folder and, inside a crewdash claude session whose claim names this
+        run, rewrite the claim with closed_at and the status. Needs no Docker.
+        Refuses (exit 3) a missing ledger and one that already holds run_end.
+      exit_codes: [0, 1, 2, 3, 8]
+    - name: runlog event
+      runs: host
+      usage: crewdash runlog event --run-dir <dir> --step <step> --event <event> --message <text> [--level debug|info|warn|error] [--detail '<json object>']
+      options:
+        - name: --run-dir
+          powershell: -RunDir
+          value: <dir>
+          description: The run folder, relative to the current folder or absolute; it must exist (exit 3 otherwise).
+        - name: --step
+          powershell: -Step
+          value: <step>
+          description: run, or step-NN with two or more digits (the schema's step pattern).
+        - name: --event
+          powershell: -Event
+          value: <event>
+          description: >-
+            One of run_start, run_end, step_start, step_end, batch_start,
+            batch_complete, gate_requested, gate_resolved, artifact_written,
+            item_complete, check_result, retry, error, budget, handoff, note
+            (contracts/event.schema.json); anything else is a usage error.
+        - name: --message
+          powershell: -Message
+          value: <text>
+          description: One line of text, JSON-escaped into the message field.
+        - name: --level
+          powershell: -Level
+          value: debug|info|warn|error
+          description: The level (default info).
+        - name: --detail
+          powershell: -Detail
+          value: <json object>
+          description: >-
+            Appended as given as the detail field; it must start with { and
+            end with }, and the script does not validate it as JSON beyond
+            that.
+      description: >-
+        Append one ledger line to <dir>/events.jsonl with ts as the UTC stamp;
+        the writer run open and run close use. Needs no Docker and no Python
+        on the host.
+      exit_codes: [0, 1, 2, 3]
+  exit_codes:
+    0: success
+    1: unexpected failure (the message says what failed)
+    2: usage error (unknown command or option, or a run or runlog argument outside its contract)
+    3: preflight failed (the message names the check and the fix for this platform), or a run, runlog, or claude --workflow command refused (the run is already open or closed, the run folder does not exist)
+    4: Docker unreachable or Compose v2 missing
+    5: services not healthy within the wait budget
+    6: migration failed (an upgrade has rolled back)
+    7: rollback failed (restore manually from backups/)
+    8: not installed (no data home or no crewdash Compose project)
+    9: aborted (the --purge confirmation was declined)
+    10: audit verification failed
+    11: doctor found problems
+
+teardown:
+  description: >-
+    Remove everything a crew-dash install put on the machine, after one typed
+    yes: the store through "crewdash uninstall --purge --yes" (which backs it
+    up first), then whatever the purge leaves. Unlike the crewdash command it
+    is not installed into the data home: it runs from the checkout, and it
+    also removes an install whose data home is broken or gone. It edits no
+    file it did not create, so it lists what it leaves (a telemetry block in
+    ~/.claude/settings.json, PATH entries, a running notify, test images,
+    other crew-dash installs). Added after the 2026-10-11-2 run.
+  scripts:
+    posix: scripts/teardown.sh
+    powershell: scripts/teardown.ps1
+  runs_kinds: [sequence]
+  destructive: true
+  agents: >-
+    Run the --dry-run (-DryRun) plan first and show it to the user. Pass
+    --yes (-Yes), --no-backup (-NoBackup), --keep-images (-KeepImages), or
+    --keep-plugin (-KeepPlugin) only when the user asked for them. Exit 3 is
+    a refusal that protects data: report its message instead of retrying with
+    --no-backup. The script never edits settings.json or shell profiles; tell
+    the user about the items it lists as left in place.
+  steps:
+    - name: inventory
+      description: >-
+        Read-only probes, which also run in a dry run: the project's
+        containers, networks, and volumes; other crew-dash installs; the data
+        home (refused when it holds entries an install never writes); the
+        images present; and, for the default project, the plugin and
+        marketplace (claude plugin list --json).
+    - name: confirm
+      description: Ask for a typed yes (--yes skips it); any other answer exits 9 with nothing removed.
+    - name: purge
+      description: >-
+        When the project's volumes exist: copy the audit public key into
+        backups/keys/, then run the setup script's uninstall --purge --yes,
+        which backs up the store, removes the services and volumes, moves
+        backups/ to <data home>.backups-<stamp>, and removes the data home. A
+        failed purge stops the teardown with nothing else removed. Without an
+        installed data home or a setup script, refuse (exit 3) unless
+        --no-backup.
+    - name: sweep
+      description: >-
+        Remove every container, network, and volume still labelled with the
+        Compose project (all of them with --no-backup), then re-probe; anything
+        left stops the teardown (exit 1).
+    - name: data_home
+      description: >-
+        If the data home is still there: move backups/ (with the public key) to
+        <data home>.backups-<stamp> and remove the rest.
+    - name: images
+      description: >-
+        docker image rm <project>:local, <project>:rollback, an app image
+        pulled with --image, and, when no other crew-dash install is left, the
+        pinned stack images in docker/images.lock; an image a container still
+        uses is kept and listed.
+    - name: plugin
+      description: claude plugin uninstall crewdash-hooks@crew-dash, then claude plugin marketplace remove crew-dash (default project only).
+    - name: verify
+      description: Re-probe each removed item; anything still there is listed and exits 1.
+    - name: report
+      description: List what was left in place for the user.
+  options:
+    - name: --data-home
+      powershell: -DataHome
+      value: <dir>
+      description: Data home (default $CREWDASH_HOME, else ~/.crewdash); never / or the home folder.
+    - name: --project
+      powershell: -Project
+      value: <name>
+      description: Compose project (default the data home's rendered value, else CREWDASH_PROJECT, else crewdash); a drill is removed with its own --project and --data-home.
+    - name: --no-backup
+      powershell: -NoBackup
+      description: Skip the purge and its store backup, for a store that cannot start or volumes whose data home is gone.
+    - name: --keep-images
+      powershell: -KeepImages
+      description: Leave every image in place.
+    - name: --keep-plugin
+      powershell: -KeepPlugin
+      description: Leave the Claude Code plugin and marketplace in place.
+    - name: --yes
+      powershell: -Yes
+      description: Skip the typed yes.
+    - name: --dry-run
+      powershell: -DryRun
+      description: Print the plan (read-only probes still run); change nothing.
+  help:
+    posix: -h, --help
+    powershell: -Help
+  exit_codes:
+    0: removed, or nothing to remove (a rerun is safe)
+    1: a step failed; the message lists what remains (a failed purge removes nothing else)
+    2: usage error (unknown or malformed option, or the home folder as data home)
+    3: refused (store volumes that cannot be backed up, or a data home holding entries an install never writes)
+    4: Docker unreachable
+    9: aborted (the confirmation was not yes)

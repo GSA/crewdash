@@ -1,0 +1,54 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-07
+title: Content or secret in storage
+description: >-
+  A content-class field present while its crewdash.yaml content switch is off
+  (high), or a stored value or intake-flagged pass-through matching
+  contracts/secret_patterns.yaml (medium: the text was hashed, not kept). The
+  inputs are every content-class column in contracts/fields.csv plus the
+  intake's secret-pattern ids; the rule reports presence and pattern ids,
+  never values.
+status: active
+python: crewdash.detect.tier1:det07_content_in_storage
+tier: 1
+severity: high
+inputs:
+  - hook_events.secret_pattern_ids
+  - hook_events.prompt
+  - hook_events.tool_input
+  - hook_events.tool_response
+  - hook_events.last_assistant_message
+  - hook_events.error
+  - hook_events.error_details
+  - hook_events.reason
+  - hook_events.session_title
+  - hook_events.background_tasks
+  - hook_events.session_crons
+  - hook_events.custom_instructions
+  - transcript_meta.message_content
+  - otel_logs.LogAttributes['prompt']
+  - otel_logs.LogAttributes['prompt_text']
+  - otel_logs.LogAttributes['response']
+  - otel_logs.LogAttributes['tool_parameters']
+  - otel_logs.LogAttributes['tool_input']
+  - otel_logs.LogAttributes['body']
+  - otel_logs.LogAttributes['system_prompt']
+  - otel_traces.SpanAttributes['user_prompt']
+  - otel_traces.SpanAttributes['tool_input']
+  - otel_traces.SpanAttributes['file_path']
+  - otel_traces.SpanAttributes['new_context']
+  - otel_traces.SpanAttributes['response.model_output']
+  - otel_traces.Events.Attributes['tool.output']
+schedule:
+  kind: batch
+params:
+  secret_patterns: contracts/secret_patterns.yaml
+  secret_min_confidence: "medium"
+fixture:
+  positive: det07_positive
+  negative: det07_negative
+budget:
+  route: push
+refs:
+  - "Data handling"

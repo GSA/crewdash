@@ -1,0 +1,32 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-04
+title: Temporal violation
+description: >-
+  A stamp later than ingest time, an out-of-order ts within a ledger, or a
+  created stamp later than updated.
+status: active
+python: crewdash.detect.tier1:det04_temporal
+tier: 1
+severity: low
+inputs:
+  - ledger_events.run_key
+  - ledger_events.ts
+  - ledger_events.ts_parsed
+  - ledger_events.ts_out_of_order
+  - ledger_events.ingested_at
+  - run_records.run_key
+  - run_records.created
+  - run_records.ts_parsed
+  - run_records.ingested_at
+schedule:
+  kind: batch
+params:
+  future_skew_seconds: 300
+fixture:
+  positive: det04_positive
+  negative: det04_negative
+budget:
+  route: digest
+refs:
+  - "temporal_check.md"

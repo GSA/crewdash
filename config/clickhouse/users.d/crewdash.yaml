@@ -1,0 +1,93 @@
+# ClickHouse users for crew-dash. YAML only: XML and YAML are never mixed in
+# one file. Attribute keys are "@"-quoted and repeated tags are sequences
+#.
+# Verified on the pinned 26.8.24.9 server: users.d YAML is loaded, and the keys
+# below work in it: profiles with readonly, password with "@from_env",
+# networks with "@replace" and ip, access_management, grants with query). Every
+# grant statement below was replayed as SQL on a migrated database: the reader
+# can SELECT and cannot write, ack can write detections only, and the writer
+# can insert, create, alter TTLs, and drop.
+# Note: ClickHouse rejects grants on a user
+# that also turns on another access-control setting ("Any other access control
+# settings can't be specified with grants"): the image's users.xml gives
+# default access_management 1 and named_collection_control 1, which merged
+# into this file's default. Default is now replaced whole ("@replace"); the
+# service users drop their redundant access_management 0 (0 is the default).
+#
+# Mounted read-only at /etc/clickhouse-server/users.d/crewdash.yaml by
+# docker/compose.yaml. Passwords are never written here: each one comes from
+# the Compose file secret /run/secrets/<user> that the setup script's admin
+# step generates; the clickhouse service's entrypoint wrapper exports them as
+# CREWDASH_CH_*_PASSWORD before starting the server, and "@from_env" reads
+# them. Default (SQL) access management stays off for every user.
+#
+# Users:
+#   default          locked down: loopback only, read-only, no access
+#                    management, no grant on the crewdash database; used only
+#                    by the container's own healthcheck (SELECT 1).
+#   crewdash_writer  ingest, sealer, detect, migrate, and the collector's
+#                    ClickHouse exporter (which creates the otel_* tables).
+#   crewdash_reader  read-only reader for the API and the UI.
+#   crewdash_ack     SELECT and INSERT on detections only (acknowledge).
+#
+# The backend network is internal: true and ClickHouse publishes no port, so
+# the service users accept any source address on that network.
+
+profiles:
+  crewdash_locked:
+    readonly: 1
+  crewdash_writer:
+    readonly: 0
+  # readonly 2: no writes, but clients may still set query settings.
+  crewdash_reader:
+    readonly: 2
+  crewdash_ack:
+    readonly: 0
+
+users:
+  default:
+    # Replaces the image's default user whole, dropping its access_management
+    # and named_collection_control, which cannot be combined with grants.
+    "@replace": replace
+    password: ""
+    profile: crewdash_locked
+    networks:
+      ip:
+        - "::1"
+        - "127.0.0.1"
+    grants:
+      query:
+        - GRANT SELECT ON system.one
+
+  crewdash_writer:
+    password:
+      "@from_env": CREWDASH_CH_WRITER_PASSWORD
+    profile: crewdash_writer
+    networks:
+      ip: "::/0"
+    grants:
+      query:
+        - GRANT CREATE DATABASE ON crewdash.*
+        - >-
+          GRANT SELECT, INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP TABLE,
+          DROP VIEW, TRUNCATE, OPTIMIZE, SHOW TABLES ON crewdash.*
+
+  crewdash_reader:
+    password:
+      "@from_env": CREWDASH_CH_READER_PASSWORD
+    profile: crewdash_reader
+    networks:
+      ip: "::/0"
+    grants:
+      query:
+        - GRANT SELECT ON crewdash.*
+
+  crewdash_ack:
+    password:
+      "@from_env": CREWDASH_CH_ACK_PASSWORD
+    profile: crewdash_ack
+    networks:
+      ip: "::/0"
+    grants:
+      query:
+        - GRANT SELECT, INSERT ON crewdash.detections

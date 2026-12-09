@@ -1,0 +1,39 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-13
+title: Stalled run or long gate wait
+description: >-
+  No events for longer than 3 times the workflow's p95 inter-event gap
+  (default 15 minutes, 30 at least) while the run is running, one low finding
+  per run updated while the stall lasts; a run with no ledger event for 12
+  hours (medium); a gate wait above its SLA.
+status: active
+python: crewdash.detect.tier2:det13_stall
+tier: 2
+severity: medium
+inputs:
+  - runs_index.workflow
+  - runs_index.status
+  - runs_index.last_event_at
+  - runs_index.gates_requested
+  - runs_index.gate_wait_seconds
+  - ledger_events.run_key
+  - ledger_events.event
+  - ledger_events.ts_parsed
+schedule:
+  kind: interval
+  every_seconds: 300
+params:
+  gap_multiplier: 3
+  default_stall_seconds: 900
+  gate_wait_sla_seconds: 14400
+  min_stall_seconds: 1800
+  min_history_gaps: 20
+  no_progress_seconds: 43200
+fixture:
+  positive: det13_positive
+  negative: det13_negative
+budget:
+  route: push_capped
+refs:
+  - "[1] §3.2"

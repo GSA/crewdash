@@ -1,0 +1,32 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-22
+title: Integrity break
+description: >-
+  An audit hash-chain mismatch, a store row count that falls, or a run.json
+  changed after run_end. Chain and row-count checks arrive as pipeline_health
+  readings.
+status: active
+python: crewdash.detect.tier1:det22_integrity
+tier: 1
+severity: high
+inputs:
+  - run_records.run_key
+  - run_records.content_sha256
+  - run_records.after_run_end
+  - pipeline_health.component
+  - pipeline_health.check_name
+  - pipeline_health.status
+  - pipeline_health.value
+schedule:
+  kind: batch
+params:
+  after_end_grace_seconds: 600
+fixture:
+  positive: det22_positive
+  negative: det22_negative
+budget:
+  route: push
+refs:
+  - "[28] AU-9(3)"
+  - "[21]"

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/GSA/crewdash/contracts/event.schema.json",
+  "title": "Run-ledger line",
+  "description": "One line of runs/<workflow-slug>/<run-id>/events.jsonl per inputs/policy/logging_reporting.md: one JSON object per line with ts, level, step, event, message, and an optional detail object; level and event are independent; the event set is closed. Mirrors the events[] item of contracts/upstream/run.schema.json, which the policy names as its machine-checkable form, so detail may also be null. Ingest stores every line, valid or not, in ledger_events with valid and invalid_reasons (codes in x-crewdash-invalid-reasons); DET-03 reads them. Sequence rules (gate_requested after its gate_resolved) and temporal rules (a stamp later than ingest time, out-of-order ts) are checked by DET-03 and DET-04 across lines, not by this schema.",
+  "type": "object",
+  "required": ["ts", "level", "step", "event", "message"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": { "$ref": "#/$defs/stamp" },
+    "level": { "enum": ["debug", "info", "warn", "error"] },
+    "step": {
+      "type": "string",
+      "pattern": "^(?:run|step-\\d{2,})$",
+      "description": "The step id (step-NN, zero-padded) or 'run' for run-level entries."
+    },
+    "event": {
+      "enum": ["run_start", "run_end", "step_start", "step_end", "batch_start", "batch_complete",
+               "gate_requested", "gate_resolved", "artifact_written", "item_complete",
+               "check_result", "retry", "error", "budget", "handoff", "note"]
+    },
+    "message": { "type": "string", "description": "One human-readable line." },
+    "detail": {
+      "type": ["object", "null"],
+      "description": "Whatever the event type needs; no fixed shape. detail.node, when present, is the sub-step id stored as ledger_events.node (crew.node).",
+      "properties": {
+        "node": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "stamp": {
+      "type": "string",
+      "description": "ISO 8601 UTC read from the system clock, a date-only stamp, or the literal 'unknown' (same as run.schema.json $defs.stamp).",
+      "anyOf": [
+        { "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
+        { "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$" },
+        { "const": "unknown" }
+      ]
+    }
+  },
+  "x-crewdash-invalid-reasons": {
+    "not_utf8": "the line is not valid UTF-8",
+    "not_json": "the line does not parse as JSON",
+    "not_object": "the line parses but is not a JSON object",
+    "oversized": "the line exceeds ingest.max_record_bytes; it is hashed and sized but not parsed",
+    "missing:<field>": "a required field is absent",
+    "type:<field>": "a field has the wrong JSON type",
+    "enum:<field>": "level or event is outside its closed set",
+    "pattern:<field>": "ts or step does not match its format",
+    "extra:<field>": "a top-level key outside the six policy fields"
+  }
+}

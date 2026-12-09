@@ -1,0 +1,66 @@
+# ClickHouse server settings for crew-dash (clickhouse/clickhouse-server
+# 26.8.24.9). YAML only: XML and YAML are never mixed in one file.
+# Mounted read-only at /etc/clickhouse-server/config.d/crewdash.yaml by
+# docker/compose.yaml.
+#
+# The server runs as the installing user (Compose user:) with a read-only root
+# file system, so everything it writes lives in named volumes: data and
+# preprocessed configs in crewdash_clickhouse at /var/lib/clickhouse, logs in
+# crewdash_clickhouse_logs at /var/log/clickhouse-server (both
+# directories as mounts).
+#
+# Ports stay the image defaults: 8123 HTTP and 9000 native (confirmed), reachable on the internal backend network only; nothing is published.
+
+logger:
+  # unverified: logger keys (level, log, errorlog, size, count) are not documented.
+  # An unknown key is not an error, so check that the log files appear.
+  level: warning
+  log: /var/log/clickhouse-server/clickhouse-server.log
+  errorlog: /var/log/clickhouse-server/clickhouse-server.err.log
+  size: 100M
+  count: 3
+
+# Vendor reporting off. unverified: key name not documented.
+send_crash_reports:
+  enabled: false
+
+# The server's own logs (2026-10-17): with the image defaults they held 2.6 GB
+# against 0.3 GB of crew-dash data after five days (processors_profile_log
+# 954 MB, query_log 795 MB, trace_log 303 MB, metric_log 297 MB, ...), written
+# by the ~10 queries a second the services and the dashboard issue. Only the
+# query log is kept, for three days; the rest are removed. The "@remove"
+# attribute is the YAML form of <table remove="remove"/>.
+query_log:
+  ttl: "event_date + INTERVAL 3 DAY DELETE"
+query_thread_log:
+  "@remove": "remove"
+processors_profile_log:
+  "@remove": "remove"
+trace_log:
+  "@remove": "remove"
+metric_log:
+  "@remove": "remove"
+asynchronous_metric_log:
+  "@remove": "remove"
+part_log:
+  "@remove": "remove"
+asynchronous_insert_log:
+  "@remove": "remove"
+background_schedule_pool_log:
+  "@remove": "remove"
+text_log:
+  "@remove": "remove"
+error_log:
+  "@remove": "remove"
+query_metric_log:
+  "@remove": "remove"
+
+# Memory: the mark and uncompressed caches default to gigabytes the store does
+# not need (resident 4.3 GiB for 0.3 GB of data); 4 GiB is the server's
+# ceiling. An absolute figure, not max_server_memory_usage_to_ram_ratio: the
+# server takes the lower of the two, and a ratio of the RAM a container is
+# limited to starves it (0.1 of the 2 GiB test container left 205 MiB, below
+# what the server idles at, so no connection was accepted).
+max_server_memory_usage: 4294967296
+mark_cache_size: 536870912
+uncompressed_cache_size: 268435456

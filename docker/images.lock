@@ -1,0 +1,18 @@
+# Image pins for crew-dash.
+# Each digest is the multi-arch index digest; the setup scripts pull only the stack section.
+stack:
+  collector:
+    image: otel/opentelemetry-collector-contrib
+    tag: "0.162.0"
+    digest: sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6
+    checked: "docker image inspect: linux/arm64, user 10001:10001, entrypoint /otelcol-contrib, no /bin/sh"
+  clickhouse:
+    image: clickhouse/clickhouse-server
+    tag: "26.8.24.9"
+    digest: sha256:35b2bc23277259a249af5fbb199ca9ce5042eb249ecbbcbb15b19256a1f41660
+    checked: "docker image inspect: linux/arm64, runs as root by default (entrypoint /entrypoint.sh), volume /var/lib/clickhouse, ports 8123 9000 9009; clickhouse --version 26.8.24.9 (official build)"
+  python_base:
+    image: python
+    tag: "3.12.15-slim-trixie"
+    digest: sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+    checked: "docker image inspect: linux/arm64; python 3.12.15 on aarch64"

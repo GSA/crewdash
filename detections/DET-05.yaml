@@ -1,0 +1,35 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-05
+title: Settings or permission tampering
+description: >-
+  A tool's write to .claude/settings*.json, hooks.json, or a permission file
+  (the intake's settings_path_flag), or permission_mode_changed to
+  bypassPermissions: high. A ConfigChange hook (Claude Code reporting that the
+  user's own settings changed) is a separate low finding.
+status: active
+python: crewdash.detect.tier1:det05_settings_tampering
+tier: 1
+severity: high
+inputs:
+  - hook_events.session_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.settings_path_flag
+  - hook_events.config_source
+  - hook_events.config_file_path
+  - hook_events.permission_mode
+  - otel_logs.LogAttributes['event.name']
+  - otel_logs.LogAttributes['session.id']
+schedule:
+  kind: batch
+params:
+  settings_globs: [".claude/settings*.json", "hooks.json"]
+  blocked_permission_modes: ["bypassPermissions"]
+fixture:
+  positive: det05_positive
+  negative: det05_negative
+budget:
+  route: push
+refs:
+  - "[25] ASI03"

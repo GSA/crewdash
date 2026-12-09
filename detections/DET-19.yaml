@@ -1,0 +1,24 @@
+# Detection rule (contracts/detection.schema.json), deferred: Tier 4 is
+# designed but not built, so the rule has no python key and stays a catalog
+# row until about 200 runs exist.
+id: DET-19
+title: Multivariate run outlier (deferred)
+description: >-
+  IsolationForest ranking of per-run feature vectors (scikit-learn), info
+  severity; worth building only after about 200 runs.
+status: deferred
+tier: 4
+severity: info
+inputs:
+  - runs_index
+schedule:
+  kind: deferred
+params:
+  min_runs: 200
+fixture:
+  positive: det19_positive
+  negative: det19_negative
+budget:
+  route: dashboard
+refs:
+  - "[24]"

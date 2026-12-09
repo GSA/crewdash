@@ -1,0 +1,18 @@
+# Build-context filter for docker/Dockerfile (BuildKit reads
+# <Dockerfile>.dockerignore next to the Dockerfile before a root .dockerignore).
+# Allow-list: only what the image needs enters the context. The run's working
+# state, virtualenvs,
+# git metadata, and the operator's local config never do.
+*
+!pyproject.toml
+!requirements.txt
+!src
+!contracts
+!detections
+!config
+!docker
+!plugins
+!.wheels
+config/crewdash.local.yaml
+**/__pycache__
+**/*.pyc

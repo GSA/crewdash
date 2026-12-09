@@ -1,0 +1,60 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+#
+# Retry amplification uses the definition of the run-efficiency API's
+# retry_amplification (contracts/api.openapi.yaml, Efficiency): attempts per
+# distinct work item, where attempts are the run's item_complete plus retry
+# ledger lines and an item is one (node, detail.queue_idx) of its item_complete
+# lines (a line without queue_idx is an item of its own). A run without
+# item_complete lines has no figure and is not scored on it.
+id: DET-12
+title: Error and retry surge
+description: >-
+  Error, retry, failed-tool, API-error, and StopFailure rates above the
+  workflow's baseline (modified z-score above 3.5); retry amplification
+  (attempts per distinct work item, as the run-efficiency API) above 1.5.
+  Fixed defaults until 8 runs of history exist.
+status: active
+python: crewdash.detect.tier2:det12_error_surge
+tier: 2
+severity: medium
+inputs:
+  - agg_hourly.hour_start
+  - agg_hourly.workflow
+  - agg_hourly.errors
+  - agg_hourly.retries
+  - agg_hourly.tool_calls
+  - agg_hourly.tool_failures
+  - agg_hourly.api_errors
+  - hook_events.hook_event_name
+  - hook_events.stop_error
+  - runs_index.retries
+  - ledger_events.event
+  - ledger_events.node
+  - ledger_events.detail
+schedule:
+  kind: interval
+  every_seconds: 300
+params:
+  modified_z_threshold: 3.5
+  retry_amplification_max: 1.5
+  baseline_runs: 20
+  baseline_days: 7
+  cold_start_runs: 8
+  ewma_lambda: 0.3
+  ewma_width: 3.0
+  cusum_k: 0.5
+  cusum_h: 5.0
+  sigma_floor_rate: 0.05
+  sigma_floor_count: 0.75
+  cold_start_failure_rate: 0.5
+  cold_start_min_calls: 6
+  cold_start_error_count: 20
+fixture:
+  positive: det12_positive
+  negative: det12_negative
+budget:
+  route: push_capped
+refs:
+  - "Production Agent Control Plane.md"
+  - "[1] §7.13"

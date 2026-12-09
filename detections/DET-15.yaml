@@ -1,0 +1,37 @@
+# Detection rule (contracts/detection.schema.json): the python key names the
+# detector the engine runs; params are its thresholds.
+id: DET-15
+title: Runaway loop
+description: >-
+  The same (tool_name, args hash) six or more times in a session window, or a
+  repeating cycle of period 4 or less in the last 20 calls. The args hash is
+  hook_events.tool_input_sha256.
+status: active
+python: crewdash.detect.tier3:det15_runaway_loop
+tier: 3
+severity: medium
+inputs:
+  - hook_events.session_id
+  - hook_events.agent_id
+  - hook_events.hook_event_name
+  - hook_events.tool_name
+  - hook_events.tool_input_sha256
+  - hook_events.ts_parsed
+schedule:
+  kind: on_close
+  "on": [subagent, session]
+params:
+  repeat_threshold: 6
+  max_cycle_period: 4
+  recent_calls: 20
+  session_window_seconds: 3600
+  min_cycle_repeats: 3
+  min_cycle_calls: 6
+fixture:
+  positive: det15_positive
+  negative: det15_negative
+budget:
+  route: push_capped
+refs:
+  - "[25] ASI08"
+  - "[23]"
