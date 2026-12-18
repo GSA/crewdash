@@ -101,6 +101,7 @@ crewdash:
     exec: exports claude.env and starts a host program
     curl: follows the API event stream with curl on the host
     host: file operations on the host alone, no docker (a run ledger under the current project folder, and the claim file in the data home)
+    client: file operations and curl probes alone, no docker; the data home is a client install (crewdash.yaml mode client) for a stack on another host
   options:
     - name: --data-home
       powershell: -DataHome
@@ -133,12 +134,23 @@ crewdash:
     - name: --dry-run
       powershell: -DryRun
       description: Print the plan, one docker command per line with host paths as placeholders; change nothing.
+    - name: --client
+      powershell: null
+      value: <host>
+      description: install only, POSIX script only. Write a client data home for a stack running at <host> (a host name or IPv4 address, for example host.docker.internal from a container) instead of installing the stack. No docker; claude.env exports to <host>, the hook plugin posts to <host> through curl command hooks (Claude Code blocks HTTP hooks to a private address), and status and doctor probe its endpoints. --ports names the stack's ports; --workspace names a stack workspace root mounted here.
+    - name: --spool
+      powershell: null
+      value: <dir>
+      description: install --client only. The stack's <data home>/spool folder, shared into this machine (a bind mount); the client's spool becomes a link to it, so run claims and ledger mirrors reach the stack's ingest. Without it the client keeps a local spool and only sessions (telemetry and hooks) reach the stack.
   commands:
     - name: install
       runs: sequence
       steps: [preflight, data_home, image, admin render, admin secrets, pull, migrate, up --wait, self_install]
       exit_codes: [0, 1, 2, 3, 4, 5, 6]
-      description: Take a clean data home to a healthy stack; every step is safe to re-run.
+      description: Take a clean data home to a healthy stack; every step is safe to re-run. With --client <host> (runs client), write a client data home instead, steps [client data home, claude.env, hook plugin, spool, self_install, endpoint checks], exit codes [0, 1, 2, 3]; in a client data home, install without --client refreshes it from the checkout it recorded.
+    - name: client data home
+      runs: client
+      description: In a data home written by install --client, status and doctor run the client checks (files, plugin target, curl and claude on PATH, the stack's API with an allowed Host header, intake, OTLP HTTP, the OTLP gRPC port, the spool) and exit 5 (status) or 11 (doctor) when a check fails; uninstall removes the client files and the spool link (never the shared spool; --purge also deletes a local spool); claude, notify, run, and runlog work as on the stack's host, notify with an allowed Host header; upgrade, up, down, logs, backfill, backup, restore, and audit exit 2.
     - name: upgrade
       runs: sequence
       steps: [admin backup, tag rollback image, image, admin render, migrate, up --wait]

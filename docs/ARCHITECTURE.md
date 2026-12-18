@@ -387,7 +387,10 @@ Sources, all read in place:
   operator can put them in user settings instead.
 - **Hook events** from the `crewdash-hooks` plugin, which the repository's
   marketplace carries [14], [15]. HTTP hooks post each hook's JSON to
-  the fixed `127.0.0.1:8503`, since a hook URL takes no variables; each has a
+  the fixed `127.0.0.1:8503`, since a hook URL takes no variables (a
+  client-only install writes its own plugin copy with the stack's host name
+  instead, as `curl` command hooks, since Claude Code blocks HTTP hooks to a
+  private address, [INSTALL.md](INSTALL.md#a-client-only-install-no-docker)); each has a
   short timeout because HTTP hooks run in the foreground. SessionStart accepts
   only command and MCP-tool hooks, so it posts through an asynchronous
   exec-form `curl` command hook [16]–[18]. A failed hook is
@@ -650,7 +653,14 @@ the same pinned Linux images and the host keeps only what starts them:
   `security_opt: label=disable` rather than `:z` relabeling, which would
   rewrite the labels of the user's files [32], [34].
 - Hooks need no host code: the plugin's HTTP hooks post to the `intake`
-  container. On Windows an exec-form hook command must resolve to a real
+  container.
+- A machine that runs only Claude Code sessions needs no Docker either:
+  `setup.sh install --client <host>` writes a client data home (telemetry
+  settings, a plugin copy, and the spool) that sends to the stack on another
+  host, typically `host.docker.internal` from a container on the stack's
+  Docker host. Sessions travel over the network; run ledgers and claims reach
+  ingest only through a shared folder, because ingest reads them from disk
+  ([INSTALL.md](INSTALL.md#a-client-only-install-no-docker)). On Windows an exec-form hook command must resolve to a real
   executable [16].
 - State that needs a real Linux file system (ClickHouse, the collector's
   queue) lives in the named volumes `crewdash_clickhouse`,

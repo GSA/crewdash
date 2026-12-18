@@ -68,6 +68,15 @@ data home, and anyone in the `docker` group can control the host.
   (`intake_errors`). An accepted post is queued before the reply is sent, so
   a client that sees the answer and then asks for a flush finds it queued;
   posts dropped because the queue was full are counted in the same file.
+- A client-only install (`install --client <host>`) changes nothing on the
+  stack: its ports stay on `127.0.0.1`, and the client reaches them through
+  Docker Desktop's `host.docker.internal` (or a tunnel the operator sets up).
+  Its telemetry and hooks travel unencrypted, as they do on one host, so keep
+  the client on the same machine or behind a tunnel. The client sends an
+  allowed `Host` header (`127.0.0.1:<api port>`) to the API rather than
+  widening `allowed_hosts`. The client data home holds no secrets: only
+  `claude.env`, the plugin copy, `crewdash.yaml`, and the spool (or a link to
+  the stack's spool, which then shares claims and ledger mirrors with it).
 - The dashboard (Streamlit) keeps XSRF and CORS protection on, limits
   `server.allowedHosts` to `localhost` and `127.0.0.1`, turns off static
   serving and usage statistics, and shows only error types. Streamlit has no

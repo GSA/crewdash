@@ -109,7 +109,10 @@ crewdash doctor --json
 
 `doctor` runs in the one-shot `admin` container, which mounts the whole data
 home and joins the backend network, so it can read every rendered file and
-reach every service by name. Each check is `ok`, `warn`, or `fail`; the command
+reach every service by name. In a client data home (`install --client`),
+`doctor` and `status` run on the client instead and probe the stack's
+endpoints from there; their checks are listed in
+[INSTALL.md](INSTALL.md#a-client-only-install-no-docker). Each check is `ok`, `warn`, or `fail`; the command
 exits 0 when nothing fails and 11 otherwise.
 
 | Check | What it looks at |

@@ -9,6 +9,8 @@ only. Nothing else is installed on the host, and no host interpreter (Python,
 
 Contents: [prerequisites](#prerequisites), [install](#install),
 [the crewdash command](#the-crewdash-command), [ports](#ports),
+[reaching crew-dash from another container](#reaching-crew-dash-from-another-container),
+[a client-only install](#a-client-only-install-no-docker),
 [a second install](#a-second-install-drills-and-tests),
 [collection modes](#collection-modes),
 [tracking a workflow run](#tracking-a-workflow-run-step-by-step),
@@ -210,7 +212,7 @@ crewdash --help
 
 | Command | What it does |
 |---|---|
-| `install` | take a clean data home to a healthy stack (the default command) |
+| `install` | take a clean data home to a healthy stack (the default command); `install --client <host> [--spool <dir>]` writes a [client-only data home](#a-client-only-install-no-docker) instead |
 | `upgrade` | back up, rebuild or pull, migrate, restart; roll back on failure |
 | `uninstall [--purge [--yes]]` | stop and remove the services; `--purge` also deletes data after a backup and a typed `yes` (`--yes` skips the prompt) |
 | `up`, `down` | start or stop the services |
@@ -376,9 +378,8 @@ Things that differ from a same-host setup:
 - **The hook plugin and `claude.env` point at `127.0.0.1`.** The plugin posts to
   `http://127.0.0.1:8503/v1/hooks` and the OTLP exporters default to
   `127.0.0.1:4317`/`4318`. Inside another container those targets do not
-  reach crew-dash. Setting `OTEL_EXPORTER_OTLP_ENDPOINT` to the
-  `host.docker.internal` form is the standard OpenTelemetry route. How to
-  repoint the hook URL is untested.
+  reach crew-dash. A [client-only install](#a-client-only-install-no-docker)
+  writes both with the stack's host name instead.
 - **Where the name works.** `host.docker.internal` exists by default on Docker
   Desktop. On Linux Docker Engine, start the client container with
   `--add-host=host.docker.internal:host-gateway` (or the Compose
@@ -395,6 +396,84 @@ Verified from a Claude Code container on Docker Desktop: the dashboard
 returned 200, `/v1/health` returned 200 with the Host override, and the hook
 intake and OTLP HTTP endpoints answered as above. Telemetry and hook delivery
 from the client container were not tested.
+
+## A client-only install (no Docker)
+
+Use this to run Claude Code sessions on a machine that does not run the stack,
+typically a container on the stack's Docker host (the case above). The stack's
+ports listen on the host's `127.0.0.1` only, so another machine reaches them
+only through a tunnel the operator sets up (for example SSH local forwards of
+ports 8502, 8503, 4317, and 4318, then `--client 127.0.0.1`). `install --client <host>` writes a client
+data home and runs no Docker command, so the client needs only `sh`, `curl`,
+Claude Code, and a crew-dash checkout:
+
+```sh
+git clone https://github.com/GSA/crewdash.git
+cd crewdash
+sh scripts/setup.sh install --client host.docker.internal
+export PATH="$HOME/.crewdash/bin:$PATH"
+crewdash doctor
+```
+
+The client data home (`~/.crewdash` unless `--data-home` names another) holds:
+
+| File | What it is |
+|---|---|
+| `crewdash.yaml` | `mode: client`, the stack's host and ports, the checkout it came from, and any `--workspace` roots |
+| `claude.env` | the variables `crewdash claude` exports, rendered from `contracts/otel_mapping.yaml` as on the stack, with `OTEL_EXPORTER_OTLP_ENDPOINT=http://<host>:4317` |
+| `plugin/crewdash-hooks/` | the hook plugin, posting to `http://<host>:8503/v1/hooks`; its HTTP hooks become `curl` command hooks, because Claude Code blocks HTTP hooks whose host resolves to a private or link-local address (as `host.docker.internal` does) and allows only loopback |
+| `spool/` | run claims and ledger mirrors: a link to the stack's spool with `--spool`, otherwise a local folder |
+| `bin/crewdash` | the setup script |
+
+What reaches the dashboard depends on what the client shares with the stack:
+
+| Shared | Sessions (telemetry, hooks, tool calls, cost) | Runs (steps, gates, attribution) |
+|---|---|---|
+| network only | yes | no: claims and ledgers stay on the client |
+| network and the stack's spool (`--spool`) | yes | yes, as a mirrored project named after the project folder |
+| network and a stack workspace root mounted at the same relative path (`--workspace`) | yes | yes, read in place |
+
+Runs travel through files because ingest reads them from disk: ledgers from
+the workspace roots and the spool's mirrors, claims from `spool/claims`
+([declared runs](#declared-runs-crewdash-run-open-and-crewdash-run-close)).
+To share the spool with a client container, start the container with the
+stack's spool mounted, then pass its path:
+
+```sh
+docker run ... -v "$HOME/.crewdash/spool:/crewdash-spool" ...
+# inside the container:
+sh scripts/setup.sh install --client host.docker.internal --spool /crewdash-spool
+```
+
+The stack's `spool/claims` folder is mode 0700; the client must write it as
+the same user. On Docker Desktop, bind mounts map ownership, so this works by
+default; on Linux Docker Engine, run the client container as the host user
+that owns the data home.
+
+In a client data home:
+
+- `status` and `doctor` (both take `--json`) check the files, the plugin's
+  target, `curl` and `claude` on `PATH`, the stack's API (with an allowed
+  `Host` header), the intake and OTLP HTTP endpoints (a `GET` answers 405), the
+  OTLP gRPC port, and the spool. `doctor` exits 11 and `status` exits 5 when a
+  check fails. No check writes to the stack.
+- `claude`, `run`, `runlog`, and `notify` work as on the stack's host. Pass the
+  same `--workflow` slug in every session of a run.
+- `install` without `--client` refreshes the client from the checkout it
+  recorded (after `git pull`); `install --client <host>` changes the host, and
+  `--ports` the stack's ports.
+- `uninstall` removes the client files and the spool link, never the shared
+  spool; a local spool is kept until `uninstall --purge`. The teardown scripts
+  need Docker and are for stack installs; remove a client with
+  `uninstall --purge`.
+- `upgrade`, `up`, `down`, `logs`, `backfill`, `backup`, `restore`, and `audit`
+  are refused (exit 2); run them on the stack's host.
+
+`install --client` is in `scripts/setup.sh` only; `setup.ps1` has no client
+mode. Verified from a Claude Code container on Docker Desktop: the install,
+every `doctor` check, `run open`, `runlog event`, and `run close` with the
+ledger mirrored to a local and to a linked spool, and a `crewdash claude`
+session whose hooks all ran (none blocked) and which the API then listed.
 
 ## A second install: drills and tests
 
