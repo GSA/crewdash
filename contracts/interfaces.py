@@ -69,6 +69,7 @@ ADMIN_TASKS: Final[tuple[str, ...]] = (
     "backup",
     "restore",
     "audit-verify",
+    "client-token",
 )
 """Tasks of ``crewdash-svc admin <task>``, run by the one-shot ``admin`` service."""
 
@@ -81,6 +82,7 @@ ADMIN_TASK_MODULES: Final[Mapping[str, str]] = {
     "backup": "crewdash.store.backup",
     "restore": "crewdash.store.backup",
     "audit-verify": "crewdash.audit.verify",
+    "client-token": "crewdash.admin.client_token",
 }
 """Module whose ``register(subparsers)`` adds each admin task under ``admin``."""
 

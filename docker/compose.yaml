@@ -18,8 +18,8 @@
 #     config/clickhouse/config.d/crewdash.yaml
 #     config/clickhouse/users.d/crewdash.yaml
 # Relative paths resolve against that directory, so ".." is the data home. The
-# data-home folders bound below (spool/hooks, spool/otlp, watermarks, audit,
-# keys) and crewdash.yaml must exist before "up": the binds use the long syntax
+# data-home folders bound below (spool/hooks, spool/otlp, spool/uploads,
+# tokens, watermarks, audit, keys) and crewdash.yaml must exist before "up": the binds use the long syntax
 # with create_host_path: false, so a missing host path is an error, never a
 # new root-owned directory.
 #
@@ -175,6 +175,20 @@ services:
       - type: bind
         source: ../spool/hooks
         target: /data/spool/hooks
+        bind:
+          create_host_path: false
+      # Client run uploads (POST /v1/runs/ledger and /v1/runs/claim) land here;
+      # the client-token registry is read-only. Uploads stay off until a token
+      # is registered (crewdash client-token new).
+      - type: bind
+        source: ../spool/uploads
+        target: /data/spool/uploads
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../tokens
+        target: /data/tokens
+        read_only: true
         bind:
           create_host_path: false
     networks: [edge, backend]

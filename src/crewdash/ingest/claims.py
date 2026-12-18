@@ -32,6 +32,9 @@ LOG = logging.getLogger(__name__)
 
 CLAIMS_DIR: Final[tuple[str, str]] = ("spool", "claims")
 """The claims folder under the data home."""
+UPLOADED_CLAIMS_DIR: Final[tuple[str, str, str]] = ("spool", "uploads", "claims")
+"""Claims client installs uploaded through the intake; the intake rewrites
+their project to the client token's scope (``crewdash.intake.uploads``)."""
 SCHEMA_VERSION: Final[int] = 1
 TAG: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{16}$")
 """The session tag ``crewdash claude`` generates."""

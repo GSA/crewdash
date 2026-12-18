@@ -64,6 +64,14 @@ More logs live in the data home:
 - `spool/runs/<name>/runs/<slug>/<id>/events.jsonl`: the mirrored ledger of
   a project folder under no workspace root, kept up to date by the
   `crewdash run`, `runlog`, and `claude --workflow` commands.
+- `spool/uploads/`: runs that client installs uploaded with a client token
+  (`runs/<scope>/runs/<slug>/<id>/events.jsonl`, `claims/<tag>.json`), and
+  `accepted.jsonl`, one line per accepted upload (token name, scope, offset,
+  length, SHA-256; no content). Refused uploads are in
+  `spool/hooks/errors.jsonl` with the kinds `upload_unauthorized`,
+  `upload_invalid`, `upload_too_large`, `upload_closed`, `upload_no_run`, and
+  `upload_forbidden` (a routine offset conflict is not recorded). See
+  [client tokens](#client-tokens).
 
 ## Declared runs
 
@@ -95,10 +103,46 @@ copied to `<data home>/spool/runs/<name>/` on every command, which ingest
 reads like the other spools
 ([INSTALL.md](INSTALL.md#declared-runs-crewdash-run-open-and-crewdash-run-close)).
 Neither a claim file nor a mirrored ledger is ever removed by the commands,
-and nothing else prunes `spool/` either.
+and nothing else prunes `spool/` either. A client install with a token
+uploads the ledger and the claim to the stack instead of mirroring them
+locally ([client tokens](#client-tokens)); uploaded runs appear under the
+token's scope as their project.
 On Windows, `crewdash.cmd claude -Workflow <slug>` is the same launcher; the
 form that passes extra Claude Code arguments is in
 [INSTALL.md](INSTALL.md#per-session-default-crewdash-claude).
+
+## Client tokens
+
+A client install that shares no folder with the stack uploads its runs to
+the intake with a client token
+([INSTALL.md](INSTALL.md#uploading-runs-with-a-client-token)). Manage the
+tokens on the stack's host:
+
+```sh
+crewdash client-token new --name caio-box --scope caio_role_analysis
+crewdash client-token list
+crewdash client-token revoke --name caio-box
+```
+
+- `new` registers the token and writes it once to
+  `<data home>/client-tokens/<name>.token` (0600). Hand that file to the
+  client (`install --client <host> --token-file <file>`), then delete both
+  copies; the stack keeps only its SHA-256 in `tokens/client_tokens.json`.
+  The scope (default: the name) is the project the client's runs appear
+  under; one active token per scope, and a name is never reused.
+- `list` prints names, scopes, and dates, never tokens.
+- `revoke` stops accepting the token at once (the intake reloads the
+  registry when it changes) and deletes its hand-over file. Runs it uploaded
+  stay. To rotate, revoke and make a token with a new name and the same
+  scope.
+- With no active token, the upload paths answer 404.
+- On the client, `crewdash doctor` reports whether the stack accepts its
+  token (`uploads`), and `crewdash sync` in a project folder uploads what a
+  failed or offline command left behind.
+- Uploaded runs are not sealed into the audit archive and, like the rest of
+  `spool/`, are never pruned. Deleting `spool/uploads/runs/<scope>/` (and
+  the claims naming that scope) stops ingest from reading them; what is
+  already in the store stays until [retention](#retention) removes it.
 
 ## doctor
 
@@ -118,7 +162,7 @@ exits 0 when nothing fails and 11 otherwise.
 | Check | What it looks at |
 |---|---|
 | `settings` | `crewdash.yaml` and the environment load and validate |
-| `layout` | every rendered file and folder exists (`crewdash.yaml`, `claude.env`, the Compose files, the plugin copy, the spool, `watermarks`, `audit`, `keys`, `backups`) |
+| `layout` | every rendered file and folder exists (`crewdash.yaml`, `claude.env`, the Compose files, the plugin copy, `spool/hooks`, `spool/otlp`, `spool/uploads`, `tokens`, `watermarks`, `audit`, `keys`, `backups`) |
 | `secrets` | each ClickHouse password file is present and well formed |
 | `audit_key` | `keys/audit_ed25519.pem` exists |
 | `plugin` | every HTTP hook in the plugin copy posts to `http://127.0.0.1:8503/v1/hooks`, and SessionStart has an async command hook |

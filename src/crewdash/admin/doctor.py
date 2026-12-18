@@ -60,6 +60,8 @@ REQUIRED_PATHS: Final[tuple[str, ...]] = (
     "plugin/crewdash-hooks/hooks/hooks.json",
     "spool/hooks",
     "spool/otlp",
+    "spool/uploads",
+    "tokens",
     "watermarks",
     "audit",
     "keys",

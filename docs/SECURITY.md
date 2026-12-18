@@ -74,9 +74,32 @@ data home, and anyone in the `docker` group can control the host.
   Its telemetry and hooks travel unencrypted, as they do on one host, so keep
   the client on the same machine or behind a tunnel. The client sends an
   allowed `Host` header (`127.0.0.1:<api port>`) to the API rather than
-  widening `allowed_hosts`. The client data home holds no secrets: only
-  `claude.env`, the plugin copy, `crewdash.yaml`, and the spool (or a link to
-  the stack's spool, which then shares claims and ledger mirrors with it).
+  widening `allowed_hosts`. Without a client token the client data home
+  holds no secrets: only `claude.env`, the plugin copy, `crewdash.yaml`, and
+  the spool (or a link to the stack's spool, which then shares claims and
+  ledger mirrors with it).
+- Run uploads from a client (`POST /v1/runs/ledger`, `/v1/runs/claim`, `GET
+  /v1/runs/token` on the intake) exist only while an unrevoked client token
+  is registered; otherwise those paths answer 404. Tokens are made on the
+  stack's host (`crewdash client-token new`), written once to
+  `<data home>/client-tokens/<name>.token` (0600) for hand-over, and kept in
+  `<data home>/tokens/client_tokens.json` as SHA-256 digests only, mounted
+  read-only into the intake and compared in constant time. On the client the
+  token sits in `client-token.header` (0600) and reaches `curl` through
+  `-H @file`, never a command line. Each token carries a scope; the intake
+  derives every path from it (`spool/uploads/runs/<scope>/runs/<workflow>/<run id>/`,
+  names limited to one folder name, symlinks refused), so a client cannot
+  write outside its project or take over another client's claim. Uploads
+  are append-only at the length the stack holds, every line must match
+  `contracts/event.schema.json` (no extra fields, a closed event list), lines
+  after `run_end` are refused, a body is at most 1 MiB and a ledger 64 MiB,
+  and a POST with an `Origin` header is refused. Refusals go to
+  `spool/hooks/errors.jsonl` like hook refusals; each accepted upload is
+  recorded, without content, in `spool/uploads/accepted.jsonl` (token name,
+  scope, offset, length, SHA-256). The token travels in clear over the same
+  unencrypted link as telemetry, so the tunnel advice above applies; revoke
+  a token with `crewdash client-token revoke --name <name>`. Uploads are not
+  sealed into the audit archive.
 - The dashboard (Streamlit) keeps XSRF and CORS protection on, limits
   `server.allowedHosts` to `localhost` and `127.0.0.1`, turns off static
   serving and usage statistics, and shows only error types. Streamlit has no

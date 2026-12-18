@@ -166,7 +166,8 @@ repository.
   with `--no-backup`.
 - Each sh script has a PowerShell twin with the same options, steps, order,
   and plan; they are kept in step. One exception: the client-only install
-  (`install --client`, `--spool`) is in `setup.sh` only.
+  (`install --client`, `--spool`, `--token-file`, `sync`, `client-token`) is
+  in `setup.sh` only.
 
 ## License
 

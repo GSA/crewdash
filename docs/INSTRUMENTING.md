@@ -47,7 +47,8 @@ blocks HTTP hooks whose host resolves to a private address
 ## Run attribution
 
 A run is keyed by `(crew.project, crew.workflow, crew.run.id)`. `crew.project`
-is the workspace-relative folder that holds `runs/`. A session joins a run, in
+is the workspace-relative folder that holds `runs/` (for a mirrored ledger,
+the folder's name; for an uploaded one, the client token's scope). A session joins a run, in
 order, by:
 
 1. a run it declared: `crewdash claude --workflow <slug>` when it started
@@ -55,7 +56,9 @@ order, by:
    a session that `crewdash claude` started, writes the run's `run_start`
    line (or joins the open run) and a claim for the session's tag
    (`<data home>/spool/claims/<tag>.json`; the tag is `CREW_SESSION_TAG` in
-   the session's environment and `crew.session.tag` in its OTel resource);
+   the session's environment and `crew.session.tag` in its OTel resource;
+   a client install with a token uploads the claim, which the stack keeps in
+   `spool/uploads/claims/` with the token's scope as the project);
 2. its launch resource attributes (`crew.run.id` with `crew.workflow`), set
    by `crewdash claude --workflow <slug>` or `--run <id>`, or by
    `OTEL_RESOURCE_ATTRIBUTES` in its environment;

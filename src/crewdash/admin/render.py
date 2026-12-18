@@ -56,6 +56,8 @@ DATA_DIRS: Final[tuple[tuple[str, int], ...]] = (
     ("spool", 0o755),
     ("spool/hooks", 0o700),
     ("spool/otlp", 0o700),
+    ("spool/uploads", 0o700),
+    ("tokens", 0o700),
     ("watermarks", 0o700),
     ("audit", 0o700),
     ("keys", 0o700),

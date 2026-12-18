@@ -129,11 +129,12 @@ usage: crewdash [command] [options]
 
 commands:
   install            take a clean data home to a healthy stack (default)
-  install --client <host> [--spool <dir>]
+  install --client <host> [--spool <dir> | --token-file <file>]
                      client only, no Docker: send this machine's Claude Code
                      sessions to the stack at <host> (for example
                      host.docker.internal from a container); --spool names
-                     the stack's spool folder mounted here, so runs reach it
+                     the stack's spool folder mounted here, --token-file a
+                     client token, so runs reach the stack (by upload)
   upgrade            back up, rebuild or pull, migrate, restart; roll back on failure
   uninstall [--purge [--yes]]
                      stop and remove the services; --purge also deletes data
@@ -146,6 +147,11 @@ commands:
   backup             write a store backup into the data home
   restore [backup]   restore a backup (the newest by default)
   audit verify       verify the audit archive offline
+  client-token new --name <name> [--scope <project>] | list | revoke --name <name>
+                     tokens that let client installs upload their runs; new
+                     writes the token once to <data home>/client-tokens/
+  sync               client with a token: upload the current folder's run
+                     ledgers and claims the stack does not hold yet
   claude [--run <id>] [--workflow <slug>] [-- <claude args>]
                      start Claude Code with telemetry, the hook plugin, and a
                      session tag (CREW_SESSION_TAG); with --workflow, open the
@@ -176,9 +182,12 @@ options:
                        which may also move the intake with --ports intake=<n>)
   --client <host>      install: client only, for a stack at <host>
   --spool <dir>        install --client: the stack's <data home>/spool, mounted here
+  --token-file <file>  install --client: a client token; runs upload to the stack
+  --name, --scope      client-token: the token's name and its project name
 
 In a client data home, status and doctor check the stack's endpoints, and
-upgrade, up, down, logs, backfill, backup, restore, and audit are refused.
+upgrade, up, down, logs, backfill, backup, restore, audit, and client-token
+are refused.
 EOF
 }
 
@@ -334,6 +343,10 @@ IMAGE_OPT=''
 PROJECT_OPT=''
 CLIENT_OPT=''
 CLIENT_SPOOL=''
+CLIENT_TOKEN_FILE=''
+CT_SUB=''
+CT_NAME=''
+CT_SCOPE=''
 CLIENT_SERVER=''
 OFFLINE=0
 DRY_RUN=0
@@ -406,6 +419,13 @@ set_command() {
             run_positional "$1"
             return 0
         fi
+        if [ "$COMMAND" = client-token ] && [ -z "$CT_SUB" ]; then
+            case $1 in
+                new | list | revoke) CT_SUB=$1 ;;
+                *) usage_error "unknown command: client-token $1 (use new, list, or revoke)" ;;
+            esac
+            return 0
+        fi
         if [ "$COMMAND" = runlog ] && [ -z "$RL_SUB" ]; then
             if [ "$1" != event ]; then
                 usage_error "unknown command: runlog $1 (use runlog event)"
@@ -417,7 +437,8 @@ set_command() {
     fi
     case $1 in
         install | upgrade | uninstall | up | down | status | logs | doctor | \
-            backfill | backup | restore | claude | notify | run | runlog)
+            backfill | backup | restore | claude | notify | run | runlog | sync | \
+            client-token)
             COMMAND=$1
             ;;
         audit) COMMAND=audit ;;
@@ -1450,6 +1471,16 @@ cmd_admin() {
             set -- "$COMMAND"
             _allowed=0
             ;;
+        client-token)
+            set -- client-token "$CT_SUB"
+            if [ -n "$CT_NAME" ]; then
+                set -- "$@" --name "$CT_NAME"
+            fi
+            if [ -n "$CT_SCOPE" ]; then
+                set -- "$@" --scope "$CT_SCOPE"
+            fi
+            _allowed="0 2"
+            ;;
         restore)
             set -- restore
             if [ -n "$EXTRA" ]; then
@@ -1778,6 +1809,10 @@ mirror_sync() {
     if [ -z "$MIRROR_DIR" ]; then
         return 0
     fi
+    if uploads_on; then
+        upload_ledger "$1"
+        return 0
+    fi
     _ms_src=$PROJECT_DIR/$1
     _ms_dst=$MIRROR_DIR/$1
     plan_text "file: mirror $_ms_src to $_ms_dst"
@@ -1820,6 +1855,9 @@ write_claim() {
     chmod 700 "$_wc_dir"
     printf '%s\n' "$_wc_doc" >"$_wc_file.tmp"
     mv -f "$_wc_file.tmp" "$_wc_file"
+    if [ -n "$MIRROR_DIR" ] && uploads_on; then
+        upload_claim "$1" "$_wc_file"
+    fi
 }
 
 # open_run_ledger: create runs/<slug>/<id>/ (the id <UTC date>-N when none was
@@ -1880,7 +1918,11 @@ run_open() {
     fi
     _ro_msg="run $RUN_SLUG/$RUN_RUNID opened in $PROJECT_DIR (ledger runs/$RUN_SLUG/$RUN_RUNID/events.jsonl)"
     if [ -n "$MIRROR_DIR" ]; then
-        _ro_msg="$_ro_msg; the folder is under no workspace root, so the ledger is mirrored to $MIRROR_DIR"
+        if uploads_on; then
+            _ro_msg="$_ro_msg; the folder is under no workspace root, so the ledger uploads to $CLIENT_SERVER"
+        else
+            _ro_msg="$_ro_msg; the folder is under no workspace root, so the ledger is mirrored to $MIRROR_DIR"
+        fi
     fi
     if [ -z "$TAG" ]; then
         _ro_msg="$_ro_msg; not inside a crewdash claude session, so no session is attributed"
@@ -2482,8 +2524,24 @@ client_checks() {
         unknown) client_check warn otlp_grpc "not tested: this curl cannot open a raw TCP connection" ;;
         *) client_check fail otlp_grpc "no connection to $CLIENT_SERVER:$PORT_OTLP_GRPC (telemetry will be lost)" ;;
     esac
+    if [ -f "$DH/client-token.header" ]; then
+        _cc_code=$(curl --silent --max-time 5 --output "$DH/.token-check.$$" --write-out '%{http_code}' \
+            --header @"$DH/client-token.header" \
+            "http://$CLIENT_SERVER:$PORT_INTAKE/v1/runs/token" 2>/dev/null) || true
+        _cc_body=$(cat "$DH/.token-check.$$" 2>/dev/null || true)
+        rm -f "$DH/.token-check.$$"
+        _cc_scope=$(printf '%s' "$_cc_body" | sed -n 's/.*"scope":"\([^"]*\)".*/\1/p')
+        case ${_cc_code:-000} in
+            200) client_check ok uploads "the stack accepts this client's token (runs appear under project $_cc_scope)" ;;
+            401) client_check fail uploads "the stack refuses this client's token (revoked? make a new one)" ;;
+            404) client_check fail uploads "the stack has no client tokens, or predates run uploads" ;;
+            *) client_check fail uploads "no answer from http://$CLIENT_SERVER:$PORT_INTAKE/v1/runs/token (HTTP ${_cc_code:-000})" ;;
+        esac
+    fi
     client_value spool local
-    if [ -L "$DH/spool" ]; then
+    if [ -f "$DH/client-token.header" ]; then
+        :
+    elif [ -L "$DH/spool" ]; then
         if [ -d "$DH/spool/claims" ] && : >"$DH/spool/.crewdash-client-probe.$$" 2>/dev/null; then
             rm -f "$DH/spool/.crewdash-client-probe.$$"
             client_check ok spool "shared: $DH/spool -> $REPLY (runs and claims reach the stack)"
@@ -2495,6 +2553,203 @@ client_checks() {
     else
         client_check warn spool "local; sessions reach the stack, runs and claims stay here (see install --spool)"
     fi
+}
+
+# ---- client run uploads
+#
+# With a client token (install --client <host> --token-file <file>), a client
+# sends its run ledgers and claims to the stack's intake (POST
+# /v1/runs/ledger and /v1/runs/claim) instead of keeping them in a local
+# spool the stack cannot read. The token sits in $DH/client-token.header
+# (0600) as the Authorization header curl reads with -H @file, so it never
+# appears on a command line. Upload state (the ledger length the stack holds)
+# is kept in $DH/uploads/<workflow>/<run id>.offset; the stack is the
+# authority: a 409 reply carries its length and the client resends from there.
+# A failed upload only warns: crewdash sync sends what is missing later.
+
+UPLOAD_CHUNK=1048576
+
+uploads_on() {
+    client_mode && [ -f "$DH/client-token.header" ]
+}
+
+# upload_post <path?query> <content type> <file>: POST the file to the
+# intake; REPLY is the HTTP status (000 when unreachable), UPLOAD_BODY the
+# reply body.
+upload_post() {
+    _up_resp=$DH/uploads/.reply.$$
+    REPLY=$(curl --silent --max-time 15 --output "$_up_resp" --write-out '%{http_code}' \
+        --header @"$DH/client-token.header" --header "Content-Type: $2" --header 'Expect:' \
+        --data-binary @"$3" "http://$CLIENT_SERVER:$PORT_INTAKE$1" 2>/dev/null) || true
+    REPLY=${REPLY:-000}
+    UPLOAD_BODY=''
+    if [ -f "$_up_resp" ]; then
+        UPLOAD_BODY=$(cat "$_up_resp")
+        rm -f "$_up_resp"
+    fi
+}
+
+# upload_size: the "size" number in UPLOAD_BODY, or empty.
+upload_size() {
+    REPLY=$(printf '%s' "$UPLOAD_BODY" | sed -n 's/.*"size":\([0-9][0-9]*\).*/\1/p')
+}
+
+# upload_ledger <rel>: send the complete lines of $PROJECT_DIR/<rel>
+# (runs/<workflow>/<run id>/events.jsonl) the stack does not hold yet, in
+# parts of at most UPLOAD_CHUNK bytes.
+upload_ledger() {
+    _ul_src=$PROJECT_DIR/$1
+    _ul_rest=${1#runs/}
+    _ul_wf=${_ul_rest%%/*}
+    _ul_rest=${_ul_rest#*/}
+    _ul_id=${_ul_rest%%/*}
+    plan_text "upload: $_ul_src to http://$CLIENT_SERVER:$PORT_INTAKE/v1/runs/ledger"
+    if [ "$DRY_RUN" = 1 ] || [ ! -f "$_ul_src" ]; then
+        return 0
+    fi
+    mkdir -p "$DH/uploads/$_ul_wf"
+    chmod 700 "$DH/uploads"
+    _ul_state=$DH/uploads/$_ul_wf/$_ul_id.offset
+    _ul_part=$DH/uploads/.part.$$
+    _ul_off=0
+    if [ -f "$_ul_state" ]; then
+        _ul_off=$(cat "$_ul_state")
+        case $_ul_off in
+            '' | *[!0-9]*) _ul_off=0 ;;
+        esac
+    fi
+    _ul_conflicts=0
+    while :; do
+        _ul_size=$(wc -c <"$_ul_src" | tr -d ' ')
+        if [ "$_ul_off" -ge "$_ul_size" ]; then
+            if [ "$_ul_off" -gt "$_ul_size" ]; then
+                say "warning: $_ul_src is shorter than the stack's copy (was the ledger edited?);" \
+                    "it is not uploaded"
+            fi
+            break
+        fi
+        tail -c +"$((_ul_off + 1))" "$_ul_src" | head -c "$UPLOAD_CHUNK" >"$_ul_part.raw"
+        _ul_lines=$(LC_ALL=C tr -cd '\n' <"$_ul_part.raw" | wc -c | tr -d ' ')
+        if [ "$_ul_lines" = 0 ]; then
+            # Only a line still being written, or one longer than a part.
+            break
+        fi
+        head -n "$_ul_lines" "$_ul_part.raw" >"$_ul_part"
+        upload_post "/v1/runs/ledger?workflow=$_ul_wf&run_id=$_ul_id&offset=$_ul_off" \
+            application/x-ndjson "$_ul_part"
+        case $REPLY in
+            200)
+                upload_size
+                if [ -z "$REPLY" ]; then
+                    say "warning: unexpected reply from the intake; run crewdash sync later"
+                    break
+                fi
+                _ul_off=$REPLY
+                printf '%s\n' "$_ul_off" >"$_ul_state"
+                ;;
+            409)
+                upload_size
+                case $UPLOAD_BODY in
+                    *upload_closed*)
+                        say "warning: the stack holds $_ul_wf/$_ul_id as closed; later lines are not uploaded"
+                        break
+                        ;;
+                esac
+                _ul_conflicts=$((_ul_conflicts + 1))
+                if [ -z "$REPLY" ] || [ "$_ul_conflicts" -gt 3 ]; then
+                    say "warning: upload of $_ul_wf/$_ul_id conflicts with the stack's copy"
+                    break
+                fi
+                _ul_off=$REPLY
+                printf '%s\n' "$_ul_off" >"$_ul_state"
+                ;;
+            *)
+                say "warning: upload of $_ul_wf/$_ul_id failed (HTTP $REPLY${UPLOAD_BODY:+: $UPLOAD_BODY});" \
+                    "run crewdash sync later"
+                break
+                ;;
+        esac
+    done
+    rm -f "$_ul_part" "$_ul_part.raw"
+}
+
+# upload_claim <tag> <file>: send a claim; the stack files it under the
+# token's scope.
+upload_claim() {
+    plan_text "upload: $2 to http://$CLIENT_SERVER:$PORT_INTAKE/v1/runs/claim"
+    if [ "$DRY_RUN" = 1 ]; then
+        return 0
+    fi
+    mkdir -p "$DH/uploads"
+    chmod 700 "$DH/uploads"
+    upload_post "/v1/runs/claim?tag=$1" application/json "$2"
+    if [ "$REPLY" != 200 ]; then
+        say "warning: claim upload failed (HTTP $REPLY${UPLOAD_BODY:+: $UPLOAD_BODY});" \
+            "run crewdash sync later"
+    fi
+}
+
+# client_token_store: copy --token-file into $DH/client-token.header (0600).
+client_token_store() {
+    if [ -z "$CLIENT_TOKEN_FILE" ]; then
+        return 0
+    fi
+    if [ ! -f "$CLIENT_TOKEN_FILE" ] || [ ! -r "$CLIENT_TOKEN_FILE" ]; then
+        die "$E_PREFLIGHT" "--token-file: $CLIENT_TOKEN_FILE is not a readable file"
+    fi
+    _ct_token=$(sed -n '1{s/[[:space:]]*$//;p;}' "$CLIENT_TOKEN_FILE")
+    if ! printf '%s\n' "$_ct_token" | grep -Eq '^cdt_[A-Za-z0-9_-]{32,128}$'; then
+        die "$E_PREFLIGHT" "--token-file: $CLIENT_TOKEN_FILE does not hold a client token" \
+            "(make one on the stack's host: crewdash client-token new --name <name>)"
+    fi
+    plan_text "file: write $DH/client-token.header (mode 0600; runs upload to the stack)"
+    if [ "$DRY_RUN" = 1 ]; then
+        return 0
+    fi
+    (
+        umask 077
+        printf 'Authorization: Bearer %s\n' "$_ct_token" >"$DH/client-token.header.tmp"
+    )
+    mv -f "$DH/client-token.header.tmp" "$DH/client-token.header"
+    _ct_token=''
+}
+
+# cmd_client_sync: upload every ledger of the project in the current folder
+# and its claims that the stack does not hold yet.
+cmd_client_sync() {
+    if ! uploads_on; then
+        die "$E_USAGE" "no client token in $DH; re-run" \
+            "install --client $CLIENT_SERVER --token-file <file> (from: crewdash client-token new on the stack's host)"
+    fi
+    locate_project
+    if [ -z "$MIRROR_DIR" ]; then
+        say "$PROJECT_DIR is under a workspace root the stack reads itself; nothing to upload"
+        return 0
+    fi
+    _cs_count=0
+    for _cs_ledger in "$PROJECT_DIR"/runs/*/*/events.jsonl; do
+        if [ ! -f "$_cs_ledger" ]; then
+            continue
+        fi
+        upload_ledger "${_cs_ledger#"$PROJECT_DIR"/}"
+        _cs_count=$((_cs_count + 1))
+    done
+    json_escape "$PROJECT_DIR"
+    _cs_dir="\"project_dir\":\"$REPLY\""
+    _cs_claims=0
+    for _cs_claim in "$DH"/spool/claims/*.json; do
+        if [ -f "$_cs_claim" ] && grep -qF "$_cs_dir" "$_cs_claim"; then
+            _cs_tag=$(basename -- "$_cs_claim" .json)
+            upload_claim "$_cs_tag" "$_cs_claim"
+            _cs_claims=$((_cs_claims + 1))
+        fi
+    done
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '%s\n' "plan: end"
+        return 0
+    fi
+    say "crewdash: synced $_cs_count run ledger(s) and $_cs_claims claim(s) of $PROJECT_DIR" \
+        "to $CLIENT_SERVER"
 }
 
 cmd_client_install() {
@@ -2514,6 +2769,12 @@ cmd_client_install() {
     fi
     if [ -f "$DH/compose/compose.yaml" ]; then
         die "$E_REFUSED" "$DH holds a full crew-dash install; pass another --data-home for the client"
+    fi
+    if [ -n "$CLIENT_SPOOL" ] && { [ -n "$CLIENT_TOKEN_FILE" ] || [ -f "$DH/client-token.header" ]; }; then
+        die "$E_USAGE" "--spool and a client token are two ways to share runs; use one"             "(uninstall the client to drop the token)"
+    fi
+    if [ -n "$CLIENT_TOKEN_FILE" ]; then
+        check_path_text --token-file "$CLIENT_TOKEN_FILE"
     fi
     if [ -n "$CLIENT_SPOOL" ]; then
         check_path_text --spool "$CLIENT_SPOOL"
@@ -2538,6 +2799,7 @@ cmd_client_install() {
     fi
     client_plugin_copy
     client_spool_setup
+    client_token_store
     if [ "$DRY_RUN" = 0 ]; then
         client_yaml_write "$DH/crewdash.yaml.tmp"
         mv -f "$DH/crewdash.yaml.tmp" "$DH/crewdash.yaml"
@@ -2584,7 +2846,8 @@ cmd_client_status() {
 
 cmd_client_uninstall() {
     step "remove the client install from $DH"
-    for _cu_path in "$DH/bin/crewdash" "$DH/claude.env" "$DH/crewdash.yaml"; do
+    for _cu_path in "$DH/bin/crewdash" "$DH/claude.env" "$DH/crewdash.yaml" \
+        "$DH/client-token.header" "$DH/uploads"; do
         plan_text "file: remove $_cu_path"
     done
     plan_text "file: remove $DH/plugin"
@@ -2605,8 +2868,8 @@ cmd_client_uninstall() {
             die "$E_ABORTED" "aborted; nothing was removed"
         fi
     fi
-    rm -f "$DH/bin/crewdash" "$DH/claude.env"
-    rm -rf "$DH/plugin"
+    rm -f "$DH/bin/crewdash" "$DH/claude.env" "$DH/client-token.header"
+    rm -rf "$DH/plugin" "$DH/uploads"
     rmdir "$DH/bin" 2>/dev/null || true
     if [ -L "$DH/spool" ]; then
         rm -f "$DH/spool"
@@ -2722,6 +2985,24 @@ main() {
                 shift
                 ;;
             --spool=*) CLIENT_SPOOL=${1#*=} ;;
+            --token-file)
+                need_value "$@"
+                CLIENT_TOKEN_FILE=$2
+                shift
+                ;;
+            --token-file=*) CLIENT_TOKEN_FILE=${1#*=} ;;
+            --name)
+                need_value "$@"
+                CT_NAME=$2
+                shift
+                ;;
+            --name=*) CT_NAME=${1#*=} ;;
+            --scope)
+                need_value "$@"
+                CT_SCOPE=$2
+                shift
+                ;;
+            --scope=*) CT_SCOPE=${1#*=} ;;
             --project)
                 need_value "$@"
                 PROJECT_OPT=$2
@@ -2795,6 +3076,25 @@ main() {
     if [ -n "$CLIENT_SPOOL" ] && [ -z "$CLIENT_OPT" ]; then
         usage_error "--spool goes with install --client <host>"
     fi
+    if [ -n "$CLIENT_TOKEN_FILE" ] && [ -z "$CLIENT_OPT" ]; then
+        usage_error "--token-file goes with install --client <host>"
+    fi
+    if [ -n "$CT_NAME$CT_SCOPE" ] && [ "$COMMAND" != client-token ]; then
+        usage_error "--name and --scope are client-token options"
+    fi
+    if [ "$COMMAND" = client-token ]; then
+        case $CT_SUB in
+            '') usage_error "client-token needs new, list, or revoke" ;;
+            new | revoke)
+                if [ -z "$CT_NAME" ]; then
+                    usage_error "client-token $CT_SUB needs --name <name>"
+                fi
+                ;;
+        esac
+        if [ -n "$CT_SCOPE" ] && [ "$CT_SUB" != new ]; then
+            usage_error "--scope is a client-token new option"
+        fi
+    fi
     if [ -n "$CLIENT_OPT" ]; then
         check_client_host "$CLIENT_OPT"
         if [ -n "$IMAGE_OPT" ] || [ "$OFFLINE" = 1 ] || [ -n "$TRANSCRIPTS_OPT" ]; then
@@ -2843,6 +3143,7 @@ main() {
             notify) cmd_notify ;;
             run) cmd_run ;;
             runlog) cmd_runlog ;;
+            sync) cmd_client_sync ;;
             *) client_refuse ;;
         esac
         return 0
@@ -2853,7 +3154,8 @@ main() {
         uninstall) cmd_uninstall ;;
         up | down | logs) cmd_compose ;;
         status) cmd_status ;;
-        doctor | backfill | backup | restore | audit) cmd_admin ;;
+        doctor | backfill | backup | restore | audit | client-token) cmd_admin ;;
+        sync) die "$E_USAGE" "sync is a client command: the stack reads its own runs" ;;
         claude) cmd_claude "$@" ;;
         notify) cmd_notify ;;
         run) cmd_run ;;

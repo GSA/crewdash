@@ -25,7 +25,7 @@ from typing import Any, Final, Protocol, cast
 
 from crewdash.config import Settings
 from crewdash.ingest.canary import canary_batch, disk_batch, heartbeat_batch
-from crewdash.ingest.claims import CLAIMS_DIR
+from crewdash.ingest.claims import CLAIMS_DIR, UPLOADED_CLAIMS_DIR
 from crewdash.ingest.common import SourceCounters, utc_now
 from crewdash.ingest.derived import (
     DERIVE_SECONDS,
@@ -33,7 +33,7 @@ from crewdash.ingest.derived import (
     QueryStore,
     RefreshResult,
 )
-from crewdash.ingest.discovery import SPOOL_RUNS_DIR, discover_runs
+from crewdash.ingest.discovery import SPOOL_RUNS_DIR, UPLOADED_RUNS_DIR, discover_runs
 from crewdash.ingest.hookspool import HookSpoolSource
 from crewdash.ingest.ledger import LedgerSource, RunEndTracker
 from crewdash.ingest.lineage import LineageResolver
@@ -121,6 +121,7 @@ class IngestService:  # pylint: disable=too-many-instance-attributes
                 cast(QueryStore, store),
                 clock=clock,
                 claims_dir=settings.data_home.joinpath(*CLAIMS_DIR),
+                uploaded_claims_dir=settings.data_home.joinpath(*UPLOADED_CLAIMS_DIR),
             )
             self.writer.listeners.append(self.derived.observe)
         self._next_derive = 0.0
@@ -189,6 +190,7 @@ class IngestService:  # pylint: disable=too-many-instance-attributes
             self.settings.workspace_roots,
             self.settings.ingest.discovery_max_depth,
             self.settings.data_home.joinpath(*SPOOL_RUNS_DIR),
+            self.settings.data_home.joinpath(*UPLOADED_RUNS_DIR),
         )
         for run in runs:
             self.ledger.track(run)
