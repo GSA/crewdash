@@ -720,6 +720,9 @@ ledger, so lines a workflow appends to `events.jsonl` itself reach the
 dashboard at the next `crewdash` command. Two limits: `data/run.json` records
 are read only under a workspace root, and two folders of the same name outside
 the roots share one project.
+In a client install with a token, the commands upload the new lines to the
+stack instead of keeping the copy, and the project is the token's scope
+([uploading runs](#uploading-runs-with-a-client-token)).
 
 ### Every session: user settings and the plugin
 

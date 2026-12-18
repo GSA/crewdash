@@ -129,7 +129,7 @@ a user file is through a read-only bind mount.
 ```mermaid
 flowchart LR
     accTitle: crew-dash file and mount view
-    accDescr: Intake and the collector append spool files in the data home, and the crewdash run commands on the host write run claims and mirrored ledgers there. Ingest reads the spools, the claims, the mirrored ledgers, the workspace run folders, and the Claude Code transcripts, all read-only, and writes only its watermarks. The sealer reads the spools and the signing key read-only and writes the audit archive and the backups.
+    accDescr: Intake and the collector append spool files in the data home, and the crewdash run commands on the host write run claims and mirrored ledgers there. Ingest reads the spools, the claims, the mirrored ledgers, the workspace run folders, and the Claude Code transcripts, all read-only, and writes only its watermarks. Intake also writes the runs that client installs upload with a client token, which ingest reads like mirrored ledgers. The sealer reads the spools and the signing key read-only and writes the audit archive and the backups.
 
     classDef host fill:#f6f8fa,stroke:#57606a,color:#1f2328
     classDef pub fill:#ddf4ff,stroke:#0969da,color:#1f2328
@@ -149,6 +149,7 @@ flowchart LR
         SO[("spool/otlp<br/>redacted OTLP")]
         SC[("spool/claims<br/>one file per session tag")]
         SR[("spool/runs<br/>mirrored ledgers of project<br/>folders under no root")]
+        SU[("spool/uploads<br/>runs and claims uploaded<br/>by client installs")]
     end
 
     %% The user's own files, mounted read-only into ingest alone.
@@ -174,11 +175,13 @@ flowchart LR
     COL -->|"append"| SO
     RUNOPEN -->|"write a claim"| SC
     RUNOPEN -->|"mirror the ledger"| SR
+    INT -->|"client uploads<br/>(token scope)"| SU
 
     SH -.->|"read-only<br/>poll 1 s"| ING
     SO -.->|"read-only, poll 2 s<br/>trace lineage only"| ING
     SC -.->|"read-only<br/>every refresh"| ING
     SR -.->|"read-only, poll 2 s<br/>as one more root"| ING
+    SU -.->|"read-only, poll 2 s<br/>as one more root"| ING
     WS -.->|"read-only, poll 2 s<br/>new runs every 10 s"| ING
     TR -.->|"read-only, poll 2 s<br/>new files every 10 s"| ING
     ING -->|"read-write"| WM
@@ -192,16 +195,21 @@ flowchart LR
     class WS,TR,RUNOPEN host
     class INT,COL pub
     class ING,SEAL back
-    class SH,SO,SC,SR,WM,KEYS,AUD,BK store
+    class SH,SO,SC,SR,SU,WM,KEYS,AUD,BK store
 ```
 
 In words:
 
-- Two services write spools: `intake` (hook lines) and `collector` (redacted
-  OTLP). The host's run commands (`crewdash run open`, `run close`,
+- Two services write spools: `intake` (hook lines, and the runs client
+  installs upload with a client token, in `spool/uploads`) and `collector`
+  (redacted OTLP). The host's run commands (`crewdash run open`, `run close`,
   `runlog event`, and `claude --workflow`) write the run claims
   (`spool/claims`) and, for a project folder under no workspace root, the
   mirrored ledgers (`spool/runs`). Nothing else writes under `spool`.
+- `intake` mounts only `spool/hooks` and `spool/uploads` read-write, and
+  `tokens` (the client tokens' digests) read-only. Upload paths come from the
+  token's scope, never from the client
+  ([SECURITY.md](SECURITY.md)).
 - `ingest` mounts the whole `spool` folder read-only, so it also sees the run
   claims and the mirrored ledgers the host commands write. Its transcripts
   and workspace mounts are read-only too, and it is the only service that
@@ -304,6 +312,9 @@ In words:
   lineage and `sealer` archives.
 - **Hooks** pass through `intake`, which replaces content with a SHA-256 and a
   length before anything is written, and land in the hook spool.
+- **Client uploads** (run ledgers and claims from a client install with a
+  token) pass through `intake`, which checks each ledger line against
+  `contracts/event.schema.json` and appends it under `spool/uploads`.
 - **Files** (ledgers, run records, transcripts, claims, and the two spools) are
   polled by `ingest`, which keeps a byte-offset watermark per file so a restart
   loses nothing and a replay stores nothing twice.
@@ -359,7 +370,7 @@ and `transform/content_off` from the pipelines and changes nothing else;
 | Component | Image and version | Role | Network, ports |
 |---|---|---|---|
 | `collector` | `otel/opentelemetry-collector-contrib:0.162.0`, pinned by digest [1], [2] | receives OTLP from Claude Code and other frameworks; redacts, normalizes, batches; writes ClickHouse and the OTLP spool | `edge` and `backend`; 4317, 4318 |
-| `intake` | app image | receives the plugin's hook posts, hashes content in memory, appends one spool line per hook | `edge` and `backend`; 8503 (fixed) |
+| `intake` | app image | receives the plugin's hook posts, hashes content in memory, appends one spool line per hook; with a client token registered, accepts run ledgers and claims uploaded by client installs into `spool/uploads` | `edge` and `backend`; 8503 (fixed) |
 | `clickhouse` | `clickhouse/clickhouse-server:26.8.24.9` (26.8 LTS), pinned by digest [3], [4] | the store: SQL, TTLs, materialized-view rollups, concurrent readers | `backend` only; nothing published |
 | `migrate` | app image, one-shot | forward-only migrations from `contracts/ddl`, rollup views, retention TTLs | `backend` |
 | `ingest` | app image | polls ledgers, run records, the spools, and transcripts; resolves lineage; derives `sessions` and `runs_index`; runs `backfill` as a one-shot with the same mounts | `backend` |
@@ -367,7 +378,7 @@ and `transform/content_off` from the pipelines and changes nothing else;
 | `detect` | app image | runs the detection tiers and the alert budget ([DETECTIONS.md](DETECTIONS.md)) | `backend` |
 | `api` | app image, FastAPI with native server-sent events (0.135 or later) [5] | machine API: run.json-compatible documents, Mermaid sources, health, the event stream | `edge` and `backend`; 8502 |
 | `ui` | app image, Streamlit 1.65 [6], [7] | the dashboard: overview, workflows, runs, steps, sessions, anomalies, health | `edge` and `backend`; 8501 |
-| `admin` | app image, one-shot, `admin` profile | render, secrets, checks, doctor, backup, restore, audit verify | `backend`; the whole data home mounted |
+| `admin` | app image, one-shot, `admin` profile | render, secrets, checks, doctor, backup, restore, audit verify, client-token | `backend`; the whole data home mounted |
 
 The app image is one image built from `docker/Dockerfile` on
 `python:3.12.15-slim-trixie` [8]; each app service runs it as
