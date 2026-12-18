@@ -2090,7 +2090,8 @@ cmd_notify() {
 #
 # A client install (install --client <host>) prepares this machine to send a
 # Claude Code session's data to a crew-dash stack that runs elsewhere: on the
-# Docker host when Claude Code runs in a container, or on another machine.
+# Docker host when Claude Code runs in a container (or on another machine,
+# through a tunnel to the stack's 127.0.0.1 ports).
 # It needs no Docker and builds, pulls, and starts nothing. It writes a data
 # home holding:
 #   crewdash.yaml    mode: client, the stack's host and ports, workspace roots

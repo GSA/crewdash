@@ -1,7 +1,9 @@
 # Instrumenting agents
 
 crew-dash receives OpenTelemetry (OTLP) on `127.0.0.1:4317` (gRPC) and
-`127.0.0.1:4318` (HTTP), and hook events on `127.0.0.1:8503`. Anything that
+`127.0.0.1:4318` (HTTP), and hook events on `127.0.0.1:8503` (from a container
+on the same Docker host, the same ports at `host.docker.internal`; see
+[INSTALL.md](INSTALL.md#reaching-crew-dash-from-another-container)). Anything that
 exports OTLP can send to it; Claude Code gets first-class treatment (hooks,
 transcript metadata, lineage, attribution). The collector redacts and
 normalizes everything before it is stored.
@@ -37,7 +39,9 @@ What Claude Code sends once telemetry is on:
 `auxiliary`. The sub-agent tool is `Agent` (renamed from `Task`; both names
 are matched). A hook URL takes no variables, so the plugin posts to the fixed
 `http://127.0.0.1:8503/v1/hooks`; OpenTelemetry variables are not passed to
-hooks either.
+hooks either. A client-only install writes its own plugin copy that posts to
+the stack's host instead
+([INSTALL.md](INSTALL.md#a-client-only-install-no-docker)).
 
 ## Run attribution
 

@@ -399,9 +399,11 @@ from the client container were not tested.
 
 ## A client-only install (no Docker)
 
-Use this to run Claude Code sessions on a machine that does not run the stack:
-a container on the stack's Docker host (the case above), or another machine
-that can reach the stack's ports. `install --client <host>` writes a client
+Use this to run Claude Code sessions on a machine that does not run the stack,
+typically a container on the stack's Docker host (the case above). The stack's
+ports listen on the host's `127.0.0.1` only, so another machine reaches them
+only through a tunnel the operator sets up (for example SSH local forwards of
+ports 8502, 8503, 4317, and 4318, then `--client 127.0.0.1`). `install --client <host>` writes a client
 data home and runs no Docker command, so the client needs only `sh`, `curl`,
 Claude Code, and a crew-dash checkout:
 
@@ -461,7 +463,9 @@ In a client data home:
   recorded (after `git pull`); `install --client <host>` changes the host, and
   `--ports` the stack's ports.
 - `uninstall` removes the client files and the spool link, never the shared
-  spool; a local spool is kept until `uninstall --purge`.
+  spool; a local spool is kept until `uninstall --purge`. The teardown scripts
+  need Docker and are for stack installs; remove a client with
+  `uninstall --purge`.
 - `upgrade`, `up`, `down`, `logs`, `backfill`, `backup`, `restore`, and `audit`
   are refused (exit 2); run them on the stack's host.
 

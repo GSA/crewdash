@@ -10,7 +10,10 @@ session, anomalies, and the pipeline's own health.
 
 - **One prerequisite.** Docker with Compose v2 on macOS, Linux, or Windows
   (WSL 2 based engine), amd64 or arm64. Every service is a Linux container;
-  nothing else is installed on the host.
+  nothing else is installed on the host. A machine that only runs Claude Code
+  sessions, such as a container on the stack's Docker host, needs no Docker:
+  `install --client <host>` sets it up as a client
+  ([client-only install](docs/INSTALL.md#a-client-only-install-no-docker)).
 - **Local only.** Every port is published on `127.0.0.1`. No component phones
   home.
 - **No content by default.** Prompts, tool arguments and output, and messages
@@ -33,6 +36,10 @@ crewdash status
 # then, from any project folder:
 crewdash claude --workflow <slug>
 ```
+
+Claude Code in a container on the same Docker host? Install the client there
+instead: `sh scripts/setup.sh install --client host.docker.internal`
+([details](docs/INSTALL.md#a-client-only-install-no-docker)).
 
 Open the dashboard at <http://127.0.0.1:8501/>. `crewdash claude` starts
 Claude Code with telemetry, the hook plugin, and a session tag for that
@@ -120,7 +127,7 @@ Options and exit codes:
 
 | Document | What it covers |
 |---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | prerequisites per platform, the setup scripts and the `crewdash` command, ports, collection modes, the plugin, upgrade, uninstall, removing everything with the teardown scripts, troubleshooting |
+| [docs/INSTALL.md](docs/INSTALL.md) | prerequisites per platform, the setup scripts and the `crewdash` command, ports, reaching the stack from another container and the client-only install, collection modes, the plugin, upgrade, uninstall, removing everything with the teardown scripts, troubleshooting |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | up and down, status, logs, `doctor`, backup, restore, retention, audit verify, upgrade and rollback |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | components, data flow, identity and lineage, retention, the near-real-time path, portability |
 | [docs/SECURITY.md](docs/SECURITY.md) | threat model, network exposure, container hardening, database users, content switches, the audit chain, what is never stored |
@@ -158,7 +165,8 @@ repository.
   teardown's exit 3 is a refusal that protects data: report it, do not retry
   with `--no-backup`.
 - Each sh script has a PowerShell twin with the same options, steps, order,
-  and plan; they are kept in step.
+  and plan; they are kept in step. One exception: the client-only install
+  (`install --client`, `--spool`) is in `setup.sh` only.
 
 ## License
 
