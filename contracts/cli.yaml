@@ -142,6 +142,9 @@ crewdash:
       powershell: null
       value: <dir>
       description: install --client only. The stack's <data home>/spool folder, shared into this machine (a bind mount); the client's spool becomes a link to it, so run claims and ledger mirrors reach the stack's ingest. Without it the client keeps a local spool and only sessions (telemetry and hooks) reach the stack.
+    - name: --with-watcher
+      powershell: null
+      description: install only, POSIX script only. Also copy scripts/watch_session.py into the data home's bin folder. Off unless this option is passed. The watcher approves read-only permission prompts and writes whose targets are only scratch folders, and holds everything else for review.
   commands:
     - name: install
       runs: sequence

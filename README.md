@@ -101,6 +101,12 @@ column carries a hover definition, and tables open their rows through an
   failures, free disk, the last audit seal, every health check, and the
   services graph.
 
+
+The tmux session watcher is optional: `sh scripts/setup.sh install --with-watcher`
+copies it into the data home. `sh scripts/install_tools.sh --check` checks for
+tmux and Python, and the same script installs them when they are missing.
+See [the watcher](docs/INSTALL.md#optional-tmux-session-watcher).
+
 ## Uninstall
 
 `crewdash uninstall` stops the stack and keeps its data;

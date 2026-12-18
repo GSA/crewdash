@@ -199,6 +199,47 @@ Then open the dashboard at <http://127.0.0.1:8501/>. The checkout is not
 needed to run the stack; keep it for upgrades and for the teardown scripts,
 which are not installed into the data home.
 
+
+## Optional tmux session watcher
+
+The watcher is not installed by default. Add it to an install with
+`--with-watcher` (POSIX `setup.sh` only):
+
+```sh
+sh scripts/setup.sh install --with-watcher
+sh scripts/setup.sh install --client <host> --with-watcher
+```
+
+That copies `scripts/watch_session.py` to `<data home>/bin/watch_session.py`.
+A dry run shows the copy only when `--with-watcher` is present.
+
+Run it against one tmux session:
+
+```sh
+python3 <data home>/bin/watch_session.py <tmux-session> <project-dir>
+```
+
+It approves a permission prompt with Enter, the one-time Yes, only when the
+command is read-only inside the project, or when every file the command
+writes is in a scratch folder (`/tmp`, `/private/tmp`, the system temporary
+folder, or a folder listed in `WATCH_SCRATCH_ROOTS`). Other writes, protected
+paths, pushes, installs, and machine-wide scans are held for review. It does
+not edit settings, commit, push, or type into the input box.
+
+## Checking and installing watcher tools
+
+`scripts/install_tools.sh` is independent of the crew-dash install. It checks
+for Python 3.9 or newer and tmux, and reports curl, which is optional and used
+only for webhook alerts. Without `--check`, it installs a missing required
+tool with the platform package manager when that can be done without a
+password prompt.
+
+```sh
+sh scripts/install_tools.sh --check
+sh scripts/install_tools.sh
+sh scripts/install_tools.sh --dry-run
+```
+
 ## The crewdash command
 
 `crewdash` is the same script that installed the stack (`scripts/setup.sh`, or

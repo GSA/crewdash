@@ -21,7 +21,7 @@
 # Options: --data-home <dir>, --workspace <dir> (repeatable),
 #   --transcripts <dir>, --ports ui=<n>,api=<n>,otlp_grpc=<n>,otlp_http=<n>,
 #   --image <ref>, --offline, --dry-run, --project <name>, --client <host>,
-#   --spool <dir>, -h | --help.
+#   --spool <dir>, --with-watcher, -h | --help.
 #
 # install --client <host> writes a client data home instead (no Docker):
 # telemetry, hooks, and the commands claude, run, runlog, and notify talk to
@@ -176,6 +176,8 @@ options:
                        which may also move the intake with --ports intake=<n>)
   --client <host>      install: client only, for a stack at <host>
   --spool <dir>        install --client: the stack's <data home>/spool, mounted here
+  --with-watcher       install: also copy the tmux session watcher into the
+                       data home's bin folder (off unless you pass this)
 
 In a client data home, status and doctor check the stack's endpoints, and
 upgrade, up, down, logs, backfill, backup, restore, and audit are refused.
@@ -333,6 +335,7 @@ PORTS_OPT=''
 IMAGE_OPT=''
 PROJECT_OPT=''
 CLIENT_OPT=''
+WITH_WATCHER=0
 CLIENT_SPOOL=''
 CLIENT_SERVER=''
 OFFLINE=0
@@ -1167,6 +1170,33 @@ EOF
 
 # -------------------------------------------------------------- commands
 
+
+install_watcher() {
+    # Optional. Copies scripts/watch_session.py into the data home bin.
+    # The watcher is not installed unless install was given --with-watcher.
+    [ "$WITH_WATCHER" = 1 ] || return 0
+    _iw_src=''
+    if [ -n "$REPO" ] && [ -f "$REPO/scripts/watch_session.py" ]; then
+        _iw_src=$REPO/scripts/watch_session.py
+    elif [ -f "$_script_dir/watch_session.py" ]; then
+        _iw_src=$_script_dir/watch_session.py
+    elif [ -f "$DH/bin/watch_session.py" ]; then
+        return 0
+    fi
+    step "install the tmux session watcher"
+    plan_text "file: install watch_session.py into $DH/bin"
+    if [ "$DRY_RUN" = 1 ]; then
+        return 0
+    fi
+    if [ -z "$_iw_src" ]; then
+        die "$E_USAGE" "--with-watcher needs the checkout copy scripts/watch_session.py"
+    fi
+    mkdir -p "$DH/bin"
+    cp "$_iw_src" "$DH/bin/watch_session.py.tmp"
+    chmod 755 "$DH/bin/watch_session.py.tmp"
+    mv -f "$DH/bin/watch_session.py.tmp" "$DH/bin/watch_session.py"
+}
+
 cmd_install() {
     preflight
     make_data_home
@@ -1181,6 +1211,7 @@ cmd_install() {
             "crewdash logs <service>"
     fi
     self_install
+    install_watcher
     next_steps
 }
 
@@ -2543,6 +2574,7 @@ cmd_client_install() {
         mv -f "$DH/crewdash.yaml.tmp" "$DH/crewdash.yaml"
     fi
     self_install
+    install_watcher
     if [ "$DRY_RUN" = 1 ]; then
         printf '%s\n' "plan: end"
         return 0
@@ -2721,6 +2753,7 @@ main() {
                 CLIENT_SPOOL=$2
                 shift
                 ;;
+            --with-watcher) WITH_WATCHER=1 ;;
             --spool=*) CLIENT_SPOOL=${1#*=} ;;
             --project)
                 need_value "$@"
@@ -2791,6 +2824,9 @@ main() {
     fi
     if [ -n "$CLIENT_OPT" ] && [ "$COMMAND" != install ]; then
         usage_error "--client is an install option"
+    fi
+    if [ "$WITH_WATCHER" = 1 ] && [ "$COMMAND" != install ]; then
+        usage_error "--with-watcher is an install option"
     fi
     if [ -n "$CLIENT_SPOOL" ] && [ -z "$CLIENT_OPT" ]; then
         usage_error "--spool goes with install --client <host>"
