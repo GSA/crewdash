@@ -339,6 +339,63 @@ network and publish nothing. When you change the OTLP gRPC port, `claude.env`
 follows it; a telemetry block you copied into `~/.claude/settings.json` does
 not, so update it too.
 
+## Reaching crew-dash from another container
+
+Use this when a client, such as Claude Code, runs in a different Docker
+container on the same Docker host as the crew-dash stack. Every published port
+binds `127.0.0.1` on the **host**, so `127.0.0.1` inside the client container
+is the container itself and every port refuses the connection. Docker Desktop
+(macOS, Windows) provides the name `host.docker.internal` for the host. Use it
+in place of `127.0.0.1`:
+
+| What | URL from the client container |
+|---|---|
+| Dashboard | `http://host.docker.internal:8501/` |
+| Machine API | `http://host.docker.internal:8502/v1/health` |
+| Hook intake | `POST http://host.docker.internal:8503/v1/hooks` |
+| OTLP HTTP | `POST http://host.docker.internal:4318/v1/traces` (also `/v1/metrics`, `/v1/logs`) |
+| OTLP gRPC | `host.docker.internal:4317` |
+
+Things that differ from a same-host setup:
+
+- **The API checks the `Host` header.** The dashboard, hook intake, and
+  collector answered a `host.docker.internal` Host header, but the API on 8502
+  answers it with `400 The Host header is not allowed` (the DNS-rebinding
+  protection in [SECURITY.md](SECURITY.md)). Send an allowed Host header:
+
+  ```sh
+  curl -H "Host: 127.0.0.1:8502" http://host.docker.internal:8502/v1/health
+  # {"status":"ok","version":"0.1.0",...}
+  ```
+
+  The allowlist defaults to `127.0.0.1` and `localhost`. The code also reads
+  `CREWDASH_ALLOWED_HOSTS` (comma-separated) and an `allowed_hosts` setting
+  (`src/crewdash/config.py`). Adding `host.docker.internal` there should let
+  clients skip the header override. That route is untested, and widening the
+  allowlist weakens the protection, so prefer the header.
+- **The hook plugin and `claude.env` point at `127.0.0.1`.** The plugin posts to
+  `http://127.0.0.1:8503/v1/hooks` and the OTLP exporters default to
+  `127.0.0.1:4317`/`4318`. Inside another container those targets do not
+  reach crew-dash. Setting `OTEL_EXPORTER_OTLP_ENDPOINT` to the
+  `host.docker.internal` form is the standard OpenTelemetry route. How to
+  repoint the hook URL is untested.
+- **Where the name works.** `host.docker.internal` exists by default on Docker
+  Desktop. On Linux Docker Engine, start the client container with
+  `--add-host=host.docker.internal:host-gateway` (or the Compose
+  `extra_hosts` equivalent). If your Docker setup behaves differently,
+  fall back to the host's gateway address.
+- **Smoke-testing without writing data.** A `GET` on `/v1/hooks` returns `405`
+  and a `GET` on the OTLP `/v1/traces` returns `405` ("supported: [POST]"). That
+  confirms the route exists. A `404` on `/` of either service is normal: nothing is
+  served at the root. An empty `{}` JSON POST to `/v1/traces` returns
+  `200 {"partialSuccess":{}}` and carries no spans. Do not POST to
+  `/v1/hooks` to test, because it records a real event in the audit archive.
+
+Verified from a Claude Code container on Docker Desktop: the dashboard
+returned 200, `/v1/health` returned 200 with the Host override, and the hook
+intake and OTLP HTTP endpoints answered as above. Telemetry and hook delivery
+from the client container were not tested.
+
 ## A second install: drills and tests
 
 `--project <name>` (`-Project`, or `CREWDASH_PROJECT`) runs a separate Compose
