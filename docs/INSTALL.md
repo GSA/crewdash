@@ -212,7 +212,7 @@ crewdash --help
 
 | Command | What it does |
 |---|---|
-| `install` | take a clean data home to a healthy stack (the default command); `install --client <host> [--spool <dir>]` writes a [client-only data home](#a-client-only-install-no-docker) instead |
+| `install` | take a clean data home to a healthy stack (the default command); `install --client <host> [--spool <dir> \| --token-file <file>]` writes a [client-only data home](#a-client-only-install-no-docker) instead |
 | `upgrade` | back up, rebuild or pull, migrate, restart; roll back on failure |
 | `uninstall [--purge [--yes]]` | stop and remove the services; `--purge` also deletes data after a backup and a typed `yes` (`--yes` skips the prompt) |
 | `up`, `down` | start or stop the services |
@@ -314,6 +314,9 @@ The data home (`~/.crewdash` by default, never inside the repository) holds:
 | `spool/hooks/`, `spool/otlp/` | redacted hook and OTLP lines waiting to be sealed |
 | `spool/claims/` | one `<tag>.json` per `crewdash claude` session that declared a run (`--workflow`, or `crewdash run open` inside the session) ([declared runs](#declared-runs-crewdash-run-open-and-crewdash-run-close)); the folder is 0700 |
 | `spool/runs/` | mirrored ledgers: `<name>/runs/<slug>/<id>/events.jsonl` for each project folder under no workspace root that a `crewdash run`, `runlog`, or `claude --workflow` command declared from; ingest reads them as one more root |
+| `spool/uploads/` | runs that client installs uploaded with a client token: `runs/<scope>/runs/<slug>/<id>/events.jsonl`, `claims/<tag>.json`, and `accepted.jsonl` (one line per accepted upload, no content); the folder is 0700 ([uploading runs](#uploading-runs-with-a-client-token)) |
+| `tokens/` | `client_tokens.json`: the client tokens' names, scopes, and SHA-256 digests (0700, read-only in the intake) |
+| `client-tokens/` | made by `crewdash client-token new`: `<name>.token` (0600) to hand to a client; `revoke` deletes it |
 | `watermarks/` | ingest byte offsets |
 | `audit/` | the hash-chained, signed audit archive |
 | `keys/` | the audit signing key (0600) and its public half |
@@ -423,6 +426,8 @@ The client data home (`~/.crewdash` unless `--data-home` names another) holds:
 | `claude.env` | the variables `crewdash claude` exports, rendered from `contracts/otel_mapping.yaml` as on the stack, with `OTEL_EXPORTER_OTLP_ENDPOINT=http://<host>:4317` |
 | `plugin/crewdash-hooks/` | the hook plugin, posting to `http://<host>:8503/v1/hooks`; its HTTP hooks become `curl` command hooks, because Claude Code blocks HTTP hooks whose host resolves to a private or link-local address (as `host.docker.internal` does) and allows only loopback |
 | `spool/` | run claims and ledger mirrors: a link to the stack's spool with `--spool`, otherwise a local folder |
+| `client-token.header` | with `--token-file`: the client token, as the `Authorization` header `curl` reads from the file (0600) |
+| `uploads/` | with `--token-file`: per run, the ledger length the stack holds |
 | `bin/crewdash` | the setup script |
 
 What reaches the dashboard depends on what the client shares with the stack:
@@ -431,6 +436,7 @@ What reaches the dashboard depends on what the client shares with the stack:
 |---|---|---|
 | network only | yes | no: claims and ledgers stay on the client |
 | network and the stack's spool (`--spool`) | yes | yes, as a mirrored project named after the project folder |
+| network and a client token (`--token-file`) | yes | yes, uploaded, as the project the token's scope names |
 | network and a stack workspace root mounted at the same relative path (`--workspace`) | yes | yes, read in place |
 
 Runs travel through files because ingest reads them from disk: ledgers from
@@ -450,15 +456,56 @@ the same user. On Docker Desktop, bind mounts map ownership, so this works by
 default; on Linux Docker Engine, run the client container as the host user
 that owns the data home.
 
+### Uploading runs with a client token
+
+When no folder can be shared, the client can upload its runs to the intake
+instead. On the stack's host, make a token for the client; its scope is the
+project name the client's runs appear under (default: the name):
+
+```sh
+crewdash client-token new --name caio-box --scope caio_role_analysis
+# writes <data home>/client-tokens/caio-box.token (0600), shown nowhere else
+```
+
+Copy that file to the client (for example with `docker cp`), install with it,
+and delete the copy:
+
+```sh
+sh scripts/setup.sh install --client host.docker.internal --token-file /tmp/caio-box.token
+rm /tmp/caio-box.token
+crewdash doctor     # the uploads check names the token's scope
+```
+
+Then `run open`, `runlog event`, `run close`, and `crewdash claude
+--workflow` in a project folder outside every `--workspace` root send the
+ledger's new complete lines to `POST /v1/runs/ledger` and the session's claim
+to `POST /v1/runs/claim`, in place of the local mirror. The intake checks
+each line against `contracts/event.schema.json`, appends only at the length it
+holds (a repeated upload is answered 409 with that length, so nothing is
+doubled), refuses lines after `run_end`, and writes under its own
+`spool/uploads/runs/<scope>/` and `spool/uploads/claims/`, where ingest reads
+them like mirrored runs. The scope comes from the token, never from the
+client, so a client can write only its own project, and a claim is filed only
+for a run that client uploaded. When the stack is unreachable the commands
+warn and carry on; `crewdash sync` in the project folder later uploads what is
+missing.
+
+`crewdash client-token list` shows names and scopes (never tokens);
+`crewdash client-token revoke --name caio-box` stops accepting a token, and its
+uploaded runs stay. Uploads are off, and the paths answer 404, while no
+unrevoked token exists. `--spool` and `--token-file` are two ways to share
+runs; a client uses one.
+
 In a client data home:
 
 - `status` and `doctor` (both take `--json`) check the files, the plugin's
   target, `curl` and `claude` on `PATH`, the stack's API (with an allowed
   `Host` header), the intake and OTLP HTTP endpoints (a `GET` answers 405), the
-  OTLP gRPC port, and the spool. `doctor` exits 11 and `status` exits 5 when a
+  OTLP gRPC port, the client token (when there is one), and the spool. `doctor` exits 11 and `status` exits 5 when a
   check fails. No check writes to the stack.
 - `claude`, `run`, `runlog`, and `notify` work as on the stack's host. Pass the
-  same `--workflow` slug in every session of a run.
+  same `--workflow` slug in every session of a run. With a token, `sync`
+  uploads the current folder's runs the stack does not hold yet.
 - `install` without `--client` refreshes the client from the checkout it
   recorded (after `git pull`); `install --client <host>` changes the host, and
   `--ports` the stack's ports.
@@ -466,14 +513,17 @@ In a client data home:
   spool; a local spool is kept until `uninstall --purge`. The teardown scripts
   need Docker and are for stack installs; remove a client with
   `uninstall --purge`.
-- `upgrade`, `up`, `down`, `logs`, `backfill`, `backup`, `restore`, and `audit`
-  are refused (exit 2); run them on the stack's host.
+- `upgrade`, `up`, `down`, `logs`, `backfill`, `backup`, `restore`, `audit`,
+  and `client-token` are refused (exit 2); run them on the stack's host.
 
 `install --client` is in `scripts/setup.sh` only; `setup.ps1` has no client
 mode. Verified from a Claude Code container on Docker Desktop: the install,
 every `doctor` check, `run open`, `runlog event`, and `run close` with the
 ledger mirrored to a local and to a linked spool, and a `crewdash claude`
 session whose hooks all ran (none blocked) and which the API then listed.
+Token uploads were verified against the intake run locally (not yet against
+a running stack): open, log, close, a stopped intake then `sync`, a lost
+offset file, and a revoked token.
 
 ## A second install: drills and tests
 

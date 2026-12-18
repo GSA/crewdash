@@ -658,8 +658,10 @@ the same pinned Linux images and the host keeps only what starts them:
   `setup.sh install --client <host>` writes a client data home (telemetry
   settings, a plugin copy, and the spool) that sends to the stack on another
   host, typically `host.docker.internal` from a container on the stack's
-  Docker host. Sessions travel over the network; run ledgers and claims reach
-  ingest only through a shared folder, because ingest reads them from disk
+  Docker host. Sessions travel over the network. Ingest reads run ledgers and
+  claims from disk, so they reach it through a shared folder or, with a
+  client token, as uploads the intake writes under `spool/uploads/` for
+  ingest to read like mirrored runs
   ([INSTALL.md](INSTALL.md#a-client-only-install-no-docker)). On Windows an exec-form hook command must resolve to a real
   executable [16].
 - State that needs a real Linux file system (ClickHouse, the collector's

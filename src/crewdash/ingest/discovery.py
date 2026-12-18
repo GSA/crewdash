@@ -41,6 +41,9 @@ JSONL_SUFFIX: Final[str] = ".jsonl"
 SPOOL_SUFFIXES: Final[tuple[str, ...]] = (".jsonl", ".json", ".ndjson")
 SPOOL_RUNS_DIR: Final[tuple[str, str]] = ("spool", "runs")
 """The mirrored-runs folder under the data home, and the prefix of its paths."""
+UPLOADED_RUNS_DIR: Final[tuple[str, str, str]] = ("spool", "uploads", "runs")
+"""Runs client installs uploaded through the intake (``crewdash.intake.uploads``),
+in the mirrored-runs layout: ``spool/uploads/runs/<scope>/runs/...``."""
 
 
 @dataclass(frozen=True)
@@ -192,16 +195,22 @@ def _run_source(
 
 
 def discover_runs(
-    roots: tuple[Path, ...], max_depth: int, spool_runs: Path | None = None
+    roots: tuple[Path, ...],
+    max_depth: int,
+    spool_runs: Path | None = None,
+    uploaded_runs: Path | None = None,
 ) -> list[RunSource]:
     """Return every run folder under the workspace roots, then the mirrored ones.
 
-    ``spool_runs`` is the data home's ``spool/runs`` folder; a missing folder
-    holds no runs and is not logged.
+    ``spool_runs`` is the data home's ``spool/runs`` folder and
+    ``uploaded_runs`` its ``spool/uploads/runs``; a missing folder holds no
+    runs and is not logged.
     """
     sources = [(root, "") for root in roots]
     if spool_runs is not None and _is_real_dir(spool_runs):
         sources.append((spool_runs, "/".join(SPOOL_RUNS_DIR) + "/"))
+    if uploaded_runs is not None and _is_real_dir(uploaded_runs):
+        sources.append((uploaded_runs, "/".join(UPLOADED_RUNS_DIR) + "/"))
     runs: list[RunSource] = []
     for root, prefix in sources:
         for project, runs_dir in find_runs_dirs(root, max_depth):

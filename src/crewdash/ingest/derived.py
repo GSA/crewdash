@@ -524,16 +524,20 @@ class DerivedTables:  # pylint: disable=too-many-instance-attributes
         clock: Callable[[], datetime] = utc_now,
         idle_seconds: float = SESSION_IDLE_SECONDS,
         claims_dir: Path | None = None,
+        uploaded_claims_dir: Path | None = None,
     ) -> None:
         """Read through ``store``; ``clock`` gives the time used for ``state``.
 
         ``claims_dir`` is the data home's ``spool/claims`` folder (the runs
         sessions declared with ``crewdash run open``); None reads no claims.
+        ``uploaded_claims_dir`` is ``spool/uploads/claims``, the claims client
+        installs uploaded; a local claim wins over an uploaded one for a tag.
         """
         self._store = store
         self._clock = clock
         self._idle = idle_seconds
         self._claims = ClaimsFolder(claims_dir)
+        self._uploaded_claims = ClaimsFolder(uploaded_claims_dir)
         self.dirty_runs: set[str] = set()
         self.dirty_sessions: set[str] = set()
         self._cache: dict[tuple[str, str], str] = {}
@@ -809,7 +813,9 @@ class DerivedTables:  # pylint: disable=too-many-instance-attributes
                 hooks.setdefault(str(row["session_id"]), []).append(row)
             transcripts = facts_from_store(self._select, keys)
             otel = self._otel_summaries(keys, monotonic_now)
-            claims = self._claims.load() if otel else {}
+            claims = (
+                {**self._uploaded_claims.load(), **self._claims.load()} if otel else {}
+            )
             now = self._clock()
             rows = [
                 derive_session(

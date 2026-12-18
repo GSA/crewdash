@@ -84,6 +84,13 @@ svc:
         - name: audit-verify
           module: crewdash.audit.verify
           description: Verify the audit hash chain and checkpoint signatures offline.
+        - name: client-token
+          module: crewdash.admin.client_token
+          description: >-
+            Manage client tokens for run uploads from client-only installs:
+            new --name <n> [--scope <s>] prints a token once and writes it to
+            client-tokens/<n>.token (0600); list; revoke --name <n>. The
+            registry (tokens/client_tokens.json) holds SHA-256 digests only.
 
 crewdash:
   scripts:
@@ -141,7 +148,19 @@ crewdash:
     - name: --spool
       powershell: null
       value: <dir>
-      description: install --client only. The stack's <data home>/spool folder, shared into this machine (a bind mount); the client's spool becomes a link to it, so run claims and ledger mirrors reach the stack's ingest. Without it the client keeps a local spool and only sessions (telemetry and hooks) reach the stack.
+      description: install --client only. The stack's <data home>/spool folder, shared into this machine (a bind mount); the client's spool becomes a link to it, so run claims and ledger mirrors reach the stack's ingest. Without it (and without --token-file) the client keeps a local spool and only sessions (telemetry and hooks) reach the stack.
+    - name: --token-file
+      powershell: null
+      value: <file>
+      description: install --client only, not with --spool. A client token from client-token new on the stack's host; it is kept in <data home>/client-token.header (0600) and run, runlog, claude --workflow, and sync then upload the ledgers and claims of projects outside every workspace root to the intake (POST /v1/runs/ledger and /v1/runs/claim), which files them under the token's scope in the stack's spool/uploads.
+    - name: --name
+      powershell: null
+      value: <name>
+      description: client-token only. The token's name (lowercase letters, digits, _ and -).
+    - name: --scope
+      powershell: null
+      value: <project>
+      description: client-token new only. The project name the client's uploaded runs appear under (default the name); one active token per scope.
   commands:
     - name: install
       runs: sequence
@@ -150,7 +169,7 @@ crewdash:
       description: Take a clean data home to a healthy stack; every step is safe to re-run. With --client <host> (runs client), write a client data home instead, steps [client data home, claude.env, hook plugin, spool, self_install, endpoint checks], exit codes [0, 1, 2, 3]; in a client data home, install without --client refreshes it from the checkout it recorded.
     - name: client data home
       runs: client
-      description: In a data home written by install --client, status and doctor run the client checks (files, plugin target, curl and claude on PATH, the stack's API with an allowed Host header, intake, OTLP HTTP, the OTLP gRPC port, the spool) and exit 5 (status) or 11 (doctor) when a check fails; uninstall removes the client files and the spool link (never the shared spool; --purge also deletes a local spool); claude, notify, run, and runlog work as on the stack's host, notify with an allowed Host header; upgrade, up, down, logs, backfill, backup, restore, and audit exit 2.
+      description: In a data home written by install --client, status and doctor run the client checks (files, plugin target, curl and claude on PATH, the stack's API with an allowed Host header, intake, OTLP HTTP, the OTLP gRPC port, the client token when there is one, the spool) and exit 5 (status) or 11 (doctor) when a check fails; uninstall removes the client files and the spool link (never the shared spool; --purge also deletes a local spool); claude, notify, run, and runlog work as on the stack's host, notify with an allowed Host header; upgrade, up, down, logs, backfill, backup, restore, audit, and client-token exit 2.
     - name: upgrade
       runs: sequence
       steps: [admin backup, tag rollback image, image, admin render, migrate, up --wait]
@@ -213,6 +232,18 @@ crewdash:
       runs: admin
       admin_task: audit-verify
       exit_codes: [0, 1, 4, 8, 10]
+    - name: client-token
+      runs: admin
+      admin_task: client-token
+      powershell: null
+      value: 'new --name <name> [--scope <project>] | list | revoke --name <name>'
+      description: Manage the client tokens that let client installs upload runs. new writes the token once to <data home>/client-tokens/<name>.token (0600) for hand-over to the client (install --client <host> --token-file <file>); list prints names and scopes, never tokens; revoke stops accepting one (its uploaded runs stay). Uploads are off while no unrevoked token exists. Exit 2 for a duplicate name or scope, or an unknown name.
+      exit_codes: [0, 1, 2, 4, 8]
+    - name: sync
+      runs: client
+      powershell: null
+      description: In a client data home with a token, upload the current project folder's run ledgers (from the length the stack holds) and its claims; a stopped stack or a failed upload during run, runlog, or claude only warns, and sync sends the rest later. Refused (exit 2) on the stack's host.
+      exit_codes: [0, 2, 8]
     - name: claude
       runs: exec
       usage: crewdash claude [--run <id>] [--workflow <slug>] -- <claude args>
