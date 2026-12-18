@@ -20,7 +20,12 @@
 #   [--detail '<json object>'].
 # Options: --data-home <dir>, --workspace <dir> (repeatable),
 #   --transcripts <dir>, --ports ui=<n>,api=<n>,otlp_grpc=<n>,otlp_http=<n>,
-#   --image <ref>, --offline, --dry-run, --project <name>, -h | --help.
+#   --image <ref>, --offline, --dry-run, --project <name>, --client <host>,
+#   --spool <dir>, -h | --help.
+#
+# install --client <host> writes a client data home instead (no Docker):
+# telemetry, hooks, and the commands claude, run, runlog, and notify talk to
+# the stack at <host>; see the client section below.
 #
 # claude gives the session a tag (CREW_SESSION_TAG, 16 lowercase hex
 # characters from /dev/urandom; also crew.session.tag in the OTel resource);
@@ -89,6 +94,7 @@ E_MIGRATE=6
 E_ROLLBACK=7
 E_NOT_INSTALLED=8
 E_ABORTED=9
+E_DOCTOR=11
 # run and runlog refusals share the preflight code (contracts/cli.yaml).
 E_REFUSED=3
 
@@ -123,6 +129,11 @@ usage: crewdash [command] [options]
 
 commands:
   install            take a clean data home to a healthy stack (default)
+  install --client <host> [--spool <dir>]
+                     client only, no Docker: send this machine's Claude Code
+                     sessions to the stack at <host> (for example
+                     host.docker.internal from a container); --spool names
+                     the stack's spool folder mounted here, so runs reach it
   upgrade            back up, rebuild or pull, migrate, restart; roll back on failure
   uninstall [--purge [--yes]]
                      stop and remove the services; --purge also deletes data
@@ -163,6 +174,11 @@ options:
   --dry-run            print the plan; change nothing
   --project <name>     Compose project (default crewdash; a drill uses its own,
                        which may also move the intake with --ports intake=<n>)
+  --client <host>      install: client only, for a stack at <host>
+  --spool <dir>        install --client: the stack's <data home>/spool, mounted here
+
+In a client data home, status and doctor check the stack's endpoints, and
+upgrade, up, down, logs, backfill, backup, restore, and audit are refused.
 EOF
 }
 
@@ -316,6 +332,9 @@ TRANSCRIPTS_OPT=''
 PORTS_OPT=''
 IMAGE_OPT=''
 PROJECT_OPT=''
+CLIENT_OPT=''
+CLIENT_SPOOL=''
+CLIENT_SERVER=''
 OFFLINE=0
 DRY_RUN=0
 PURGE=0
@@ -477,6 +496,10 @@ resolve_paths() {
         _dh=$DATA_HOME_OPT
     elif [ "$(basename -- "$_script_dir")" = bin ] \
         && [ -f "$_script_dir/../compose/compose.yaml" ]; then
+        _dh=$_script_dir/..
+    elif [ "$(basename -- "$_script_dir")" = bin ] \
+        && grep -q '^mode: client$' "$_script_dir/../crewdash.yaml" 2>/dev/null; then
+        # A client install's own copy (install --client).
         _dh=$_script_dir/..
     elif [ -n "${CREWDASH_HOME:-}" ]; then
         _dh=$CREWDASH_HOME
@@ -2016,19 +2039,29 @@ notify_raise() {
 }
 
 cmd_notify() {
-    require_installed
+    _host_header=''
+    if client_mode; then
+        # The API allows only its own Host names; send one of them.
+        _url="http://$CLIENT_SERVER:$PORT_API/v1/stream?types=detection"
+        _host_header="Host: 127.0.0.1:$PORT_API"
+    else
+        require_installed
+        _url="http://127.0.0.1:$PORT_API/v1/stream?types=detection"
+    fi
     if ! command -v curl >/dev/null 2>&1; then
         die "$E_FAIL" "notify needs curl on the host"
     fi
-    _url="http://127.0.0.1:$PORT_API/v1/stream?types=detection"
     _state=$DH/logs/notify.last
     if [ "$DRY_RUN" = 1 ]; then
-        plan_text "exec: curl --silent --no-buffer --header 'Accept: text/event-stream' $_url"
+        plan_text "exec: curl --silent --no-buffer --header 'Accept: text/event-stream'${_host_header:+ --header '$_host_header'} $_url"
         return 0
     fi
     say "crewdash notify: following $_url (Ctrl-C to stop)"
     while :; do
         set -- curl --silent --show-error --no-buffer --header 'Accept: text/event-stream'
+        if [ -n "$_host_header" ]; then
+            set -- "$@" --header "$_host_header"
+        fi
         if [ -s "$_state" ]; then
             set -- "$@" --header "Last-Event-ID: $(head -n 1 "$_state")"
         fi
@@ -2051,6 +2084,487 @@ cmd_notify() {
         done || true
         sleep 5
     done
+}
+
+# ---------------------------------------------------------------- client
+#
+# A client install (install --client <host>) prepares this machine to send a
+# Claude Code session's data to a crew-dash stack that runs elsewhere: on the
+# Docker host when Claude Code runs in a container, or on another machine.
+# It needs no Docker and builds, pulls, and starts nothing. It writes a data
+# home holding:
+#   crewdash.yaml    mode: client, the stack's host and ports, workspace roots
+#   claude.env       the variables crewdash claude exports, with the OTLP
+#                    endpoint at the stack's host
+#   plugin/          the hook plugin, its intake URL pointed at the stack's host
+#   spool/           claims and ledger mirrors: a link to the stack's own
+#                    spool folder when --spool names it (shared into this
+#                    machine by a bind mount), else a local folder
+#   bin/crewdash     this script
+# Telemetry and hooks travel over the network. Runs (claims and ledgers)
+# reach the dashboard only through a shared folder: --spool, or a project
+# folder under a workspace root of the stack that is mounted here at the
+# same relative path and named with --workspace. Commands that manage the
+# stack (upgrade, up, down, logs, backfill, backup, restore, audit) are
+# refused in a client data home; run them on the stack's host.
+
+# client_mode: whether the data home holds a client install.
+client_mode() {
+    [ -f "$DH/crewdash.yaml" ] && grep -q '^mode: client$' "$DH/crewdash.yaml"
+}
+
+# client_value <key> <default>: a top-level scalar of a client crewdash.yaml;
+# result in REPLY.
+client_value() {
+    REPLY=''
+    if [ -f "$DH/crewdash.yaml" ]; then
+        REPLY=$(sed -n "s/^$1: *//p" "$DH/crewdash.yaml" | tail -n 1)
+        REPLY=${REPLY%\"}
+        REPLY=${REPLY#\"}
+    fi
+    if [ -z "$REPLY" ]; then
+        REPLY=$2
+    fi
+}
+
+# client_load: the stack's host and ports from a client crewdash.yaml.
+client_load() {
+    client_value server ''
+    CLIENT_SERVER=$REPLY
+    client_value port_ui 8501
+    PORT_UI=$REPLY
+    client_value port_api 8502
+    PORT_API=$REPLY
+    client_value port_otlp_grpc 4317
+    PORT_OTLP_GRPC=$REPLY
+    client_value port_otlp_http 4318
+    PORT_OTLP_HTTP=$REPLY
+    client_value port_intake "$INTAKE_PORT"
+    PORT_INTAKE=$REPLY
+}
+
+# check_client_host <value>: a host name or IPv4 address, without a scheme,
+# port, or path.
+check_client_host() {
+    case $1 in
+        '' | *[!A-Za-z0-9.-]* | [.-]* | *[.-])
+            usage_error "--client: give a host name or IPv4 address (for example host.docker.internal)"
+            ;;
+    esac
+    if [ "${#1}" -gt 253 ]; then
+        usage_error "--client: at most 253 characters"
+    fi
+}
+
+# client_refuse: stop a stack command in a client data home.
+client_refuse() {
+    die "$E_USAGE" "$DH is a client install (stack at ${CLIENT_SERVER:-unknown});" \
+        "run '$COMMAND' on the stack's host"
+}
+
+# client_env_render <mapping> <out>: claude.env from launcher_env in
+# contracts/otel_mapping.yaml plus the exporter settings, as
+# crewdash.admin.render.render_claude_env writes it, with the OTLP endpoint at
+# the stack's host. Keep CLAUDE_EXPORTER_ENV in render.py and the list below
+# in step.
+client_env_render() {
+    awk -v endpoint="http://$CLIENT_SERVER:$PORT_OTLP_GRPC" '
+        function strip(s) {
+            sub(/[ \t]+#.*$/, "", s)
+            sub(/^[ \t]+/, "", s)
+            sub(/[ \t]+$/, "", s)
+            if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2)
+            return s
+        }
+        function check(name) {
+            if (name !~ /^[A-Z][A-Z0-9_]*$/) { bad = name; exit 3 }
+        }
+        BEGIN {
+            print "# Written by crewdash install --client: the variables crewdash claude"
+            print "# exports before it starts claude. Content logging stays off."
+        }
+        /^launcher_env:/ { inside = 1; next }
+        inside && /^[^ \t#]/ { inside = 0 }
+        !inside { next }
+        /^[ \t]+set:[ \t]*$/ { part = "set"; next }
+        /^[ \t]+unset:[ \t]*$/ { part = "unset"; next }
+        part == "set" && /^[ \t]+[A-Za-z0-9_]+:/ {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            name = line
+            sub(/:.*$/, "", name)
+            value = line
+            sub(/^[^:]*:/, "", value)
+            check(name)
+            sets[++n_set] = name "=" strip(value)
+            next
+        }
+        part == "unset" && /^[ \t]+-[ \t]/ {
+            name = $0
+            sub(/^[ \t]+-[ \t]+/, "", name)
+            name = strip(name)
+            check(name)
+            unsets[++n_unset] = name
+            next
+        }
+        END {
+            if (bad != "") exit 3
+            if (n_set == 0) exit 4
+            for (i = 1; i <= n_set; i++) print sets[i]
+            print "OTEL_METRICS_EXPORTER=otlp"
+            print "OTEL_LOGS_EXPORTER=otlp"
+            print "OTEL_TRACES_EXPORTER=otlp"
+            print "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1"
+            print "OTEL_EXPORTER_OTLP_PROTOCOL=grpc"
+            print "OTEL_METRIC_EXPORT_INTERVAL=10000"
+            print "OTEL_LOGS_EXPORT_INTERVAL=5000"
+            print "OTEL_EXPORTER_OTLP_ENDPOINT=" endpoint
+            for (i = 1; i <= n_unset; i++) print "unset " unsets[i]
+        }
+    ' "$1" >"$2"
+}
+
+# client_yaml_write <out>: the client crewdash.yaml.
+client_yaml_write() {
+    {
+        printf '%s\n' "# Written by crewdash install --client. A client data home: the stack runs"
+        printf '%s\n' "# at the server below; this machine runs no crew-dash services."
+        printf 'created: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        printf '%s\n' "mode: client"
+        printf 'server: %s\n' "$CLIENT_SERVER"
+        printf 'port_ui: %s\n' "$PORT_UI"
+        printf 'port_api: %s\n' "$PORT_API"
+        printf 'port_otlp_grpc: %s\n' "$PORT_OTLP_GRPC"
+        printf 'port_otlp_http: %s\n' "$PORT_OTLP_HTTP"
+        printf 'port_intake: %s\n' "$PORT_INTAKE"
+        printf 'spool: "%s"\n' "${CLIENT_SPOOL:-local}"
+        printf 'checkout: "%s"\n' "$REPO"
+        if [ -n "$WORKSPACES" ]; then
+            printf '%s\n' "workspace_roots:"
+            while IFS= read -r _cy_ws; do
+                if [ -n "$_cy_ws" ]; then
+                    printf '  - "%s"\n' "$_cy_ws"
+                fi
+            done <<EOF
+$WORKSPACES
+EOF
+        else
+            printf '%s\n' "workspace_roots: []"
+        fi
+    } >"$1"
+}
+
+# client_plugin_copy: the hook plugin from the checkout, its intake URL at
+# the stack's host.
+client_plugin_copy() {
+    _cp_src=$REPO/plugins/crewdash-hooks
+    _cp_dst=$DH/plugin/crewdash-hooks
+    _cp_url="http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks"
+    plan_text "file: copy $_cp_src to $_cp_dst (intake URL $_cp_url)"
+    if [ "$DRY_RUN" = 1 ]; then
+        return 0
+    fi
+    if [ ! -f "$_cp_src/.claude-plugin/plugin.json" ]; then
+        die "$E_FAIL" "the hook plugin is missing from the checkout ($_cp_src)"
+    fi
+    rm -rf "$_cp_dst.tmp"
+    mkdir -p "$DH/plugin"
+    cp -R "$_cp_src" "$_cp_dst.tmp"
+    for _cp_file in "$_cp_dst.tmp/hooks/hooks.json" "$_cp_dst.tmp/.claude-plugin/plugin.json"; do
+        sed "s#http://127\.0\.0\.1:$INTAKE_PORT/v1/hooks#$_cp_url#g; s#127\.0\.0\.1:$INTAKE_PORT#$CLIENT_SERVER:$PORT_INTAKE#g" \
+            "$_cp_file" >"$_cp_file.new"
+        mv -f "$_cp_file.new" "$_cp_file"
+    done
+    if grep -q "127\.0\.0\.1:$INTAKE_PORT" "$_cp_dst.tmp/hooks/hooks.json"; then
+        rm -rf "$_cp_dst.tmp"
+        die "$E_FAIL" "could not point the hook plugin at $_cp_url"
+    fi
+    rm -rf "$_cp_dst"
+    mv "$_cp_dst.tmp" "$_cp_dst"
+}
+
+# client_spool_setup: link spool to the stack's shared spool (--spool), or
+# keep a local one. Never deletes a folder that holds files.
+client_spool_setup() {
+    _cs_link=$DH/spool
+    if [ -n "$CLIENT_SPOOL" ]; then
+        plan_text "file: link $_cs_link to $CLIENT_SPOOL"
+        if [ "$DRY_RUN" = 1 ]; then
+            return 0
+        fi
+        if [ ! -d "$CLIENT_SPOOL" ]; then
+            die "$E_PREFLIGHT" "--spool: $CLIENT_SPOOL is not a folder (mount the stack's" \
+                "<data home>/spool here first)"
+        fi
+        _cs_probe=$CLIENT_SPOOL/.crewdash-client-probe.$$
+        if ! : >"$_cs_probe" 2>/dev/null; then
+            die "$E_PREFLIGHT" "--spool: $CLIENT_SPOOL is not writable"
+        fi
+        rm -f "$_cs_probe"
+        if [ -L "$_cs_link" ]; then
+            rm -f "$_cs_link"
+        elif [ -d "$_cs_link" ]; then
+            if [ -n "$(ls -A "$_cs_link" 2>/dev/null | grep -v '^claims$\|^runs$')" ] \
+                || [ -n "$(ls -A "$_cs_link/claims" 2>/dev/null)" ] \
+                || [ -n "$(ls -A "$_cs_link/runs" 2>/dev/null)" ]; then
+                die "$E_REFUSED" "$_cs_link holds files; move them into $CLIENT_SPOOL first"
+            fi
+            rm -rf "$_cs_link"
+        fi
+        mkdir -p "$CLIENT_SPOOL/claims" "$CLIENT_SPOOL/runs"
+        ln -s "$CLIENT_SPOOL" "$_cs_link"
+    else
+        plan_text "file: mkdir $_cs_link/claims (mode 0700) and $_cs_link/runs"
+        if [ "$DRY_RUN" = 1 ]; then
+            return 0
+        fi
+        if [ -L "$_cs_link" ]; then
+            rm -f "$_cs_link"
+        fi
+        mkdir -p "$_cs_link/claims" "$_cs_link/runs"
+        chmod 700 "$_cs_link/claims"
+    fi
+}
+
+# client_probe <url> [<host header>]: the HTTP status curl reads, or 000 when
+# the connection failed; result in REPLY.
+client_probe() {
+    set -- "$1" "${2:-}"
+    if [ -n "$2" ]; then
+        REPLY=$(curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' \
+            --header "Host: $2" "$1" 2>/dev/null) || true
+    else
+        REPLY=$(curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' \
+            "$1" 2>/dev/null) || true
+    fi
+    REPLY=${REPLY:-000}
+}
+
+# client_tcp <port>: whether a TCP connection to the stack's host opens;
+# result in REPLY: ok, fail, or unknown (curl lacks telnet support).
+client_tcp() {
+    _ct_rc=0
+    curl --silent --output /dev/null --max-time 3 "telnet://$CLIENT_SERVER:$1" \
+        </dev/null >/dev/null 2>&1 || _ct_rc=$?
+    # Connected: 0, or 28 when the server stays quiet until the timeout.
+    # 1 or 4: curl has no telnet support. Anything else: no connection.
+    case $_ct_rc in
+        0 | 28) REPLY=ok ;;
+        1 | 4) REPLY=unknown ;;
+        *) REPLY=fail ;;
+    esac
+}
+
+# client_check <status> <name> <detail>: record one check line.
+CLIENT_PROBLEMS=0
+CLIENT_WARNINGS=0
+CLIENT_JSON=''
+client_check() {
+    case $1 in
+        fail) CLIENT_PROBLEMS=$((CLIENT_PROBLEMS + 1)) ;;
+        warn) CLIENT_WARNINGS=$((CLIENT_WARNINGS + 1)) ;;
+    esac
+    if [ "$JSON" = 1 ]; then
+        _cc_detail=$(printf '%s' "$3" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        CLIENT_JSON="${CLIENT_JSON:+$CLIENT_JSON,}{\"check\":\"$2\",\"status\":\"$1\",\"detail\":\"$_cc_detail\"}"
+    else
+        printf '%-5s %-14s %s\n' "$1" "$2" "$3"
+    fi
+}
+
+# client_checks: files, tools, the stack's endpoints, and the spool.
+client_checks() {
+    for _ck_file in crewdash.yaml claude.env plugin/crewdash-hooks/hooks/hooks.json bin/crewdash; do
+        if [ -f "$DH/$_ck_file" ]; then
+            client_check ok files "$DH/$_ck_file"
+        else
+            client_check fail files "missing $DH/$_ck_file (re-run install --client)"
+        fi
+    done
+    if [ -f "$DH/plugin/crewdash-hooks/hooks/hooks.json" ]; then
+        if grep -q "http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks" "$DH/plugin/crewdash-hooks/hooks/hooks.json" \
+            && ! grep -q "127\.0\.0\.1:$INTAKE_PORT" "$DH/plugin/crewdash-hooks/hooks/hooks.json"; then
+            client_check ok plugin "hooks post to http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks"
+        else
+            client_check fail plugin "hooks do not post to $CLIENT_SERVER:$PORT_INTAKE (re-run install --client)"
+        fi
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        client_check ok curl "$(command -v curl)"
+    else
+        client_check fail curl "curl is not on PATH (the SessionStart hook and these checks need it)"
+        return 0
+    fi
+    if command -v claude >/dev/null 2>&1; then
+        client_check ok claude "$(command -v claude)"
+    else
+        client_check warn claude "claude is not on PATH (install Claude Code before crewdash claude)"
+    fi
+    client_probe "http://$CLIENT_SERVER:$PORT_API/v1/health" "127.0.0.1:$PORT_API"
+    case $REPLY in
+        200) client_check ok api "http://$CLIENT_SERVER:$PORT_API/v1/health answered 200" ;;
+        000) client_check fail api "no answer from $CLIENT_SERVER:$PORT_API (is the stack running? is the host name right?)" ;;
+        *) client_check fail api "http://$CLIENT_SERVER:$PORT_API/v1/health answered $REPLY" ;;
+    esac
+    client_probe "http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks"
+    case $REPLY in
+        405) client_check ok intake "http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks is listening" ;;
+        000) client_check fail intake "no answer from $CLIENT_SERVER:$PORT_INTAKE (hook events will be lost)" ;;
+        *) client_check warn intake "GET http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks answered $REPLY (expected 405)" ;;
+    esac
+    client_probe "http://$CLIENT_SERVER:$PORT_OTLP_HTTP/v1/traces"
+    case $REPLY in
+        405) client_check ok otlp_http "http://$CLIENT_SERVER:$PORT_OTLP_HTTP/v1/traces is listening" ;;
+        000) client_check warn otlp_http "no answer from $CLIENT_SERVER:$PORT_OTLP_HTTP" ;;
+        *) client_check warn otlp_http "GET /v1/traces answered $REPLY (expected 405)" ;;
+    esac
+    client_tcp "$PORT_OTLP_GRPC"
+    case $REPLY in
+        ok) client_check ok otlp_grpc "$CLIENT_SERVER:$PORT_OTLP_GRPC accepts connections (claude.env exports to it)" ;;
+        unknown) client_check warn otlp_grpc "not tested: this curl cannot open a raw TCP connection" ;;
+        *) client_check fail otlp_grpc "no connection to $CLIENT_SERVER:$PORT_OTLP_GRPC (telemetry will be lost)" ;;
+    esac
+    client_value spool local
+    if [ -L "$DH/spool" ]; then
+        if [ -d "$DH/spool/claims" ] && : >"$DH/spool/.crewdash-client-probe.$$" 2>/dev/null; then
+            rm -f "$DH/spool/.crewdash-client-probe.$$"
+            client_check ok spool "shared: $DH/spool -> $REPLY (runs and claims reach the stack)"
+        else
+            client_check fail spool "$DH/spool -> $REPLY is missing or not writable (is the mount there?)"
+        fi
+    elif [ -n "$(sed -n '/^workspace_roots:/,/^[^ ]/p' "$DH/crewdash.yaml" 2>/dev/null | grep '^  - ')" ]; then
+        client_check warn spool "local; runs reach the stack only from projects under a mounted workspace root"
+    else
+        client_check warn spool "local; sessions reach the stack, runs and claims stay here (see install --spool)"
+    fi
+}
+
+cmd_client_install() {
+    if [ -z "$REPO" ] && client_mode; then
+        # An installed copy re-running install: the checkout it came from.
+        client_value checkout ''
+        if [ -n "$REPLY" ] && [ -f "$REPLY/plugins/crewdash-hooks/.claude-plugin/plugin.json" ] \
+            && [ -f "$REPLY/contracts/otel_mapping.yaml" ]; then
+            REPO=$REPLY
+            ph_add "$REPO" '<REPO>'
+            ph_sort
+        fi
+    fi
+    if [ -z "$REPO" ]; then
+        die "$E_USAGE" "install --client runs from a crew-dash checkout:" \
+            "sh scripts/setup.sh install --client <host>"
+    fi
+    if [ -f "$DH/compose/compose.yaml" ]; then
+        die "$E_REFUSED" "$DH holds a full crew-dash install; pass another --data-home for the client"
+    fi
+    if [ -n "$CLIENT_SPOOL" ]; then
+        check_path_text --spool "$CLIENT_SPOOL"
+        abspath "$CLIENT_SPOOL"
+        CLIENT_SPOOL=$REPLY
+        ph_add "$CLIENT_SPOOL" '<SPOOL>'
+        ph_sort
+    fi
+    step "client data home (stack at $CLIENT_SERVER)"
+    plan_text "file: mkdir $DH (mode 0700)"
+    plan_text "file: write $DH/crewdash.yaml (mode client, server $CLIENT_SERVER)"
+    plan_text "file: write $DH/claude.env (OTLP endpoint http://$CLIENT_SERVER:$PORT_OTLP_GRPC)"
+    if [ "$DRY_RUN" = 0 ]; then
+        mkdir -p "$DH"
+        chmod 700 "$DH"
+        if ! client_env_render "$REPO/contracts/otel_mapping.yaml" "$DH/claude.env.tmp"; then
+            rm -f "$DH/claude.env.tmp"
+            die "$E_FAIL" "cannot read launcher_env from $REPO/contracts/otel_mapping.yaml"
+        fi
+        chmod 644 "$DH/claude.env.tmp"
+        mv -f "$DH/claude.env.tmp" "$DH/claude.env"
+    fi
+    client_plugin_copy
+    client_spool_setup
+    if [ "$DRY_RUN" = 0 ]; then
+        client_yaml_write "$DH/crewdash.yaml.tmp"
+        mv -f "$DH/crewdash.yaml.tmp" "$DH/crewdash.yaml"
+    fi
+    self_install
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '%s\n' "plan: end"
+        return 0
+    fi
+    step "check the stack at $CLIENT_SERVER"
+    client_checks
+    cat <<EOF
+
+crew-dash client installed in $DH (stack at $CLIENT_SERVER).
+  Dashboard (from the stack's host): http://127.0.0.1:$PORT_UI/
+  Dashboard (from here):             http://$CLIENT_SERVER:$PORT_UI/
+
+Put the crewdash command on PATH (this script never edits shell profiles):
+  export PATH="$DH/bin:\$PATH"
+
+Start sessions from the project folder:
+  crewdash claude --workflow <slug> -- <claude arguments>
+Check the client any time:
+  crewdash doctor
+EOF
+    if [ "$CLIENT_PROBLEMS" -gt 0 ]; then
+        say "crewdash: $CLIENT_PROBLEMS check(s) failed above; sessions may not reach the stack"
+    fi
+}
+
+cmd_client_status() {
+    client_checks
+    if [ "$JSON" = 1 ]; then
+        printf '{"mode":"client","server":"%s","problems":%s,"warnings":%s,"checks":[%s]}\n' \
+            "$CLIENT_SERVER" "$CLIENT_PROBLEMS" "$CLIENT_WARNINGS" "$CLIENT_JSON"
+    fi
+    if [ "$CLIENT_PROBLEMS" -gt 0 ]; then
+        if [ "$COMMAND" = status ]; then
+            exit "$E_HEALTH"
+        fi
+        exit "$E_DOCTOR"
+    fi
+}
+
+cmd_client_uninstall() {
+    step "remove the client install from $DH"
+    for _cu_path in "$DH/bin/crewdash" "$DH/claude.env" "$DH/crewdash.yaml"; do
+        plan_text "file: remove $_cu_path"
+    done
+    plan_text "file: remove $DH/plugin"
+    if [ -L "$DH/spool" ]; then
+        plan_text "file: remove the link $DH/spool (the shared spool stays)"
+    elif [ "$PURGE" = 1 ]; then
+        plan_text "file: remove $DH/spool"
+    fi
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '%s\n' "plan: end"
+        return 0
+    fi
+    if [ "$PURGE" = 1 ] && [ "$YES" = 0 ] && [ ! -L "$DH/spool" ]; then
+        printf 'Type yes to delete the local spool %s: ' "$DH/spool" >&2
+        _cu_answer=''
+        read -r _cu_answer || true
+        if [ "$_cu_answer" != yes ]; then
+            die "$E_ABORTED" "aborted; nothing was removed"
+        fi
+    fi
+    rm -f "$DH/bin/crewdash" "$DH/claude.env"
+    rm -rf "$DH/plugin"
+    rmdir "$DH/bin" 2>/dev/null || true
+    if [ -L "$DH/spool" ]; then
+        rm -f "$DH/spool"
+    elif [ "$PURGE" = 1 ]; then
+        rm -rf "$DH/spool"
+    fi
+    if [ -d "$DH/spool" ]; then
+        # crewdash.yaml stays with the spool, so uninstall --purge still finds
+        # the client data home.
+        say "Client removed. Kept the local spool $DH/spool and $DH/crewdash.yaml"
+        say "(sh scripts/setup.sh uninstall --purge --data-home $DH deletes them)."
+    else
+        rm -f "$DH/crewdash.yaml"
+        rmdir "$DH" 2>/dev/null || true
+        say "Client removed."
+    fi
 }
 
 # ------------------------------------------------------------------ main
@@ -2138,6 +2652,18 @@ main() {
                 shift
                 ;;
             --image=*) IMAGE_OPT=${1#*=} ;;
+            --client)
+                need_value "$@"
+                CLIENT_OPT=$2
+                shift
+                ;;
+            --client=*) CLIENT_OPT=${1#*=} ;;
+            --spool)
+                need_value "$@"
+                CLIENT_SPOOL=$2
+                shift
+                ;;
+            --spool=*) CLIENT_SPOOL=${1#*=} ;;
             --project)
                 need_value "$@"
                 PROJECT_OPT=$2
@@ -2205,6 +2731,18 @@ main() {
         && [ "$COMMAND" != runlog ]; then
         usage_error "--run-dir, --step, --event, --message, --level, and --detail are runlog options"
     fi
+    if [ -n "$CLIENT_OPT" ] && [ "$COMMAND" != install ]; then
+        usage_error "--client is an install option"
+    fi
+    if [ -n "$CLIENT_SPOOL" ] && [ -z "$CLIENT_OPT" ]; then
+        usage_error "--spool goes with install --client <host>"
+    fi
+    if [ -n "$CLIENT_OPT" ]; then
+        check_client_host "$CLIENT_OPT"
+        if [ -n "$IMAGE_OPT" ] || [ "$OFFLINE" = 1 ] || [ -n "$TRANSCRIPTS_OPT" ]; then
+            usage_error "--image, --offline, and --transcripts do not apply to a client install"
+        fi
+    fi
     if [ "$COMMAND" = run ]; then
         check_run_arguments
     fi
@@ -2218,6 +2756,38 @@ main() {
     if [ "$DRY_RUN" = 1 ]; then
         printf 'plan: %s\n' "$COMMAND"
         printf 'platform: %s\n' "$PLATFORM"
+    fi
+    if [ -n "$CLIENT_OPT" ]; then
+        if client_mode && [ -z "$PORTS_OPT" ]; then
+            client_load
+        fi
+        CLIENT_SERVER=$CLIENT_OPT
+        cmd_client_install
+        return 0
+    fi
+    if client_mode; then
+        client_load
+        if [ -n "$PORTS_OPT" ]; then
+            usage_error "--ports: re-run install --client <host> --ports ... to change a client's ports"
+        fi
+        case $COMMAND in
+            install)
+                CLIENT_SPOOL=''
+                if [ -L "$DH/spool" ]; then
+                    client_value spool ''
+                    CLIENT_SPOOL=$REPLY
+                fi
+                cmd_client_install
+                ;;
+            status | doctor) cmd_client_status ;;
+            uninstall) cmd_client_uninstall ;;
+            claude) cmd_claude "$@" ;;
+            notify) cmd_notify ;;
+            run) cmd_run ;;
+            runlog) cmd_runlog ;;
+            *) client_refuse ;;
+        esac
+        return 0
     fi
     case $COMMAND in
         install) cmd_install ;;
