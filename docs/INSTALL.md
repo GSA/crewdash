@@ -421,7 +421,7 @@ The client data home (`~/.crewdash` unless `--data-home` names another) holds:
 |---|---|
 | `crewdash.yaml` | `mode: client`, the stack's host and ports, the checkout it came from, and any `--workspace` roots |
 | `claude.env` | the variables `crewdash claude` exports, rendered from `contracts/otel_mapping.yaml` as on the stack, with `OTEL_EXPORTER_OTLP_ENDPOINT=http://<host>:4317` |
-| `plugin/crewdash-hooks/` | the hook plugin, posting to `http://<host>:8503/v1/hooks` |
+| `plugin/crewdash-hooks/` | the hook plugin, posting to `http://<host>:8503/v1/hooks`; its HTTP hooks become `curl` command hooks, because Claude Code blocks HTTP hooks whose host resolves to a private or link-local address (as `host.docker.internal` does) and allows only loopback |
 | `spool/` | run claims and ledger mirrors: a link to the stack's spool with `--spool`, otherwise a local folder |
 | `bin/crewdash` | the setup script |
 
@@ -471,9 +471,9 @@ In a client data home:
 
 `install --client` is in `scripts/setup.sh` only; `setup.ps1` has no client
 mode. Verified from a Claude Code container on Docker Desktop: the install,
-every `doctor` check, and `run open`, `runlog event`, and `run close` with the
-ledger mirrored to a local and to a linked spool. A full session's telemetry
-and hooks arriving on the dashboard from a client was not yet observed.
+every `doctor` check, `run open`, `runlog event`, and `run close` with the
+ledger mirrored to a local and to a linked spool, and a `crewdash claude`
+session whose hooks all ran (none blocked) and which the API then listed.
 
 ## A second install: drills and tests
 

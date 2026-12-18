@@ -137,7 +137,7 @@ crewdash:
     - name: --client
       powershell: null
       value: <host>
-      description: install only, POSIX script only. Write a client data home for a stack running at <host> (a host name or IPv4 address, for example host.docker.internal from a container) instead of installing the stack. No docker; claude.env exports to <host>, the hook plugin posts to <host>, and status and doctor probe its endpoints. --ports names the stack's ports; --workspace names a stack workspace root mounted here.
+      description: install only, POSIX script only. Write a client data home for a stack running at <host> (a host name or IPv4 address, for example host.docker.internal from a container) instead of installing the stack. No docker; claude.env exports to <host>, the hook plugin posts to <host> through curl command hooks (Claude Code blocks HTTP hooks to a private address), and status and doctor probe its endpoints. --ports names the stack's ports; --workspace names a stack workspace root mounted here.
     - name: --spool
       powershell: null
       value: <dir>

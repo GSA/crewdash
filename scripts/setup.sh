@@ -2276,12 +2276,67 @@ client_plugin_copy() {
             "$_cp_file" >"$_cp_file.new"
         mv -f "$_cp_file.new" "$_cp_file"
     done
-    if grep -q "127\.0\.0\.1:$INTAKE_PORT" "$_cp_dst.tmp/hooks/hooks.json"; then
+    # Claude Code blocks HTTP hooks whose host resolves to a private or
+    # link-local address (host.docker.internal does) and allows only loopback,
+    # so each HTTP hook becomes an exec-form curl command hook, the form the
+    # plugin's SessionStart hook already uses. They run in the background
+    # (async), except SessionEnd, which runs in the foreground so it is sent
+    # before the session exits.
+    if ! client_hooks_to_curl "$_cp_dst.tmp/hooks/hooks.json" "$_cp_url" \
+        >"$_cp_dst.tmp/hooks/hooks.json.new"; then
+        rm -rf "$_cp_dst.tmp"
+        die "$E_FAIL" "could not convert the hook plugin's HTTP hooks"
+    fi
+    mv -f "$_cp_dst.tmp/hooks/hooks.json.new" "$_cp_dst.tmp/hooks/hooks.json"
+    if grep -q "127\.0\.0\.1:$INTAKE_PORT" "$_cp_dst.tmp/hooks/hooks.json" \
+        || grep -q '"type": *"http"' "$_cp_dst.tmp/hooks/hooks.json"; then
         rm -rf "$_cp_dst.tmp"
         die "$E_FAIL" "could not point the hook plugin at $_cp_url"
     fi
     rm -rf "$_cp_dst"
     mv "$_cp_dst.tmp" "$_cp_dst"
+}
+
+# client_hooks_to_curl <hooks.json> <url>: the file on stdout with every HTTP
+# hook ("type": "http", then its "url" and "timeout" lines, as the plugin
+# writes them) replaced by a curl command hook posting stdin to <url>.
+client_hooks_to_curl() {
+    awk -v url="$2" '
+        /^    "[A-Za-z]+": \[/ {
+            event = $0
+            sub(/^    "/, "", event)
+            sub(/".*$/, "", event)
+        }
+        /"type": *"http",[ \t]*$/ {
+            indent = $0
+            sub(/".*$/, "", indent)
+            if ((getline url_line) <= 0 || url_line !~ /"url":/) exit 3
+            if ((getline timeout_line) <= 0 || timeout_line !~ /"timeout":/) exit 3
+            timeout = timeout_line
+            sub(/^.*"timeout": */, "", timeout)
+            sub(/[^0-9].*$/, "", timeout)
+            print indent "\"type\": \"command\","
+            print indent "\"command\": \"curl\","
+            print indent "\"args\": ["
+            print indent "  \"--silent\","
+            print indent "  \"--max-time\","
+            print indent "  \"1\","
+            print indent "  \"--output\","
+            print indent "  \"/dev/null\","
+            print indent "  \"--header\","
+            print indent "  \"Content-Type: application/json\","
+            print indent "  \"--data-binary\","
+            print indent "  \"@-\","
+            print indent "  \"" url "\""
+            print indent "],"
+            if (event != "SessionEnd") print indent "\"async\": true,"
+            print indent "\"timeout\": " timeout
+            converted++
+            next
+        }
+        { print }
+        END { if (converted == 0) exit 4 }
+    ' "$1"
 }
 
 # client_spool_setup: link spool to the stack's shared spool (--spool), or
@@ -2383,9 +2438,11 @@ client_checks() {
         fi
     done
     if [ -f "$DH/plugin/crewdash-hooks/hooks/hooks.json" ]; then
-        if grep -q "http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks" "$DH/plugin/crewdash-hooks/hooks/hooks.json" \
+        if grep -q '"type": *"http"' "$DH/plugin/crewdash-hooks/hooks/hooks.json"; then
+            client_check fail plugin "HTTP hooks to a private address are blocked by Claude Code; re-run install to convert them"
+        elif grep -q "http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks" "$DH/plugin/crewdash-hooks/hooks/hooks.json" \
             && ! grep -q "127\.0\.0\.1:$INTAKE_PORT" "$DH/plugin/crewdash-hooks/hooks/hooks.json"; then
-            client_check ok plugin "hooks post to http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks"
+            client_check ok plugin "hooks post to http://$CLIENT_SERVER:$PORT_INTAKE/v1/hooks through curl"
         else
             client_check fail plugin "hooks do not post to $CLIENT_SERVER:$PORT_INTAKE (re-run install --client)"
         fi

@@ -40,7 +40,8 @@ What Claude Code sends once telemetry is on:
 are matched). A hook URL takes no variables, so the plugin posts to the fixed
 `http://127.0.0.1:8503/v1/hooks`; OpenTelemetry variables are not passed to
 hooks either. A client-only install writes its own plugin copy that posts to
-the stack's host instead
+the stack's host instead, through `curl` command hooks, because Claude Code
+blocks HTTP hooks whose host resolves to a private address
 ([INSTALL.md](INSTALL.md#a-client-only-install-no-docker)).
 
 ## Run attribution

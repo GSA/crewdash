@@ -389,7 +389,8 @@ Sources, all read in place:
   marketplace carries [14], [15]. HTTP hooks post each hook's JSON to
   the fixed `127.0.0.1:8503`, since a hook URL takes no variables (a
   client-only install writes its own plugin copy with the stack's host name
-  instead, [INSTALL.md](INSTALL.md#a-client-only-install-no-docker)); each has a
+  instead, as `curl` command hooks, since Claude Code blocks HTTP hooks to a
+  private address, [INSTALL.md](INSTALL.md#a-client-only-install-no-docker)); each has a
   short timeout because HTTP hooks run in the foreground. SessionStart accepts
   only command and MCP-tool hooks, so it posts through an asynchronous
   exec-form `curl` command hook [16]–[18]. A failed hook is
